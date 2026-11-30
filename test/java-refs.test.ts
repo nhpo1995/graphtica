@@ -116,3 +116,15 @@ describe('supertype type arguments (P2)', () => {
     expect(refs.filter((r) => r.srcLocalId === id && r.kind === 'uses_type')).toEqual([]);
   });
 });
+
+describe('call args vs locals (P2 review)', () => {
+  it('a local or parameter shadowing a field is unknown, a field stays a name', () => {
+    const { refs } = run('p/S.java', 'package p;\nclass S {\n  String topic;\n  void a(String topic) { k.send(topic, "x" + topic); }\n  void b() { k.send(topic); }\n  void c() { String url = "u"; k.get(url); }\n}\n');
+    const sends = refs.filter((r) => r.kind === 'call' && (r.targetName === 'send' || r.targetName === 'get')).map((r) => r.args);
+    expect(sends).toEqual([
+      [{ kind: 'unknown' }, { kind: 'concat', parts: [{ kind: 'string', value: 'x' }, { kind: 'unknown' }] }],
+      [{ kind: 'name', name: 'topic' }],
+      [{ kind: 'unknown' }],
+    ]);
+  });
+});

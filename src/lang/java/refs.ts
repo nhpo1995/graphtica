@@ -32,6 +32,11 @@ function lookup(ctx: Ctx, name: string): { found: boolean; type: string | null }
   return { found: false, type: null };
 }
 
+/** bound to a local variable / parameter in an enclosing scope (fields excluded) */
+function isLocal(ctx: Ctx, name: string): boolean {
+  return ctx.scopes.some((s) => s.has(name));
+}
+
 function receiverOf(obj: Node | null, ctx: Ctx): Receiver {
   if (!obj) return { kind: 'none' };
   switch (obj.type) {
@@ -151,14 +156,14 @@ function walkBody(n: Node, ctx: Ctx): void {
       break;
     case 'method_invocation': {
       const call = callSiteOf(n, ctx);
-      ctx.refs.push({ srcLocalId: ctx.src, kind: 'call', targetName: call.name, line: n.startPosition.row + 1, call, args: argsOf(n).map(toArgValue) });
+      ctx.refs.push({ srcLocalId: ctx.src, kind: 'call', targetName: call.name, line: n.startPosition.row + 1, call, args: argsOf(n).map((a) => toArgValue(a, (x) => isLocal(ctx, x))) });
       break;
     }
     case 'object_creation_expression': {
       const tn = typeText(n.childForFieldName('type')) ?? '?';
       const args = argsOf(n);
       const call: CallSite = { name: lastSegment(tn), argCount: args.length, argTypes: args.map((a) => argTypeOf(a, ctx)), receiver: { kind: 'none' }, isNew: true };
-      ctx.refs.push({ srcLocalId: ctx.src, kind: 'call', targetName: call.name, line: n.startPosition.row + 1, call, args: args.map(toArgValue) });
+      ctx.refs.push({ srcLocalId: ctx.src, kind: 'call', targetName: call.name, line: n.startPosition.row + 1, call, args: args.map((a) => toArgValue(a, (x) => isLocal(ctx, x))) });
       break;
     }
     default:

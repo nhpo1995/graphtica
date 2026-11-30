@@ -71,8 +71,14 @@ class Annotations {
   private readonly metaByName = new Map<string, Ann[]>();
   private readonly stmt;
 
-  constructor(private readonly db: DatabaseSync) {
+  constructor(private readonly db: DatabaseSync, moduleId: number) {
     this.stmt = db.prepare('SELECT name, args_json FROM annotations WHERE symbol_id = ?');
+    // bulk-load the module's annotations once; other symbols (e.g. overridden methods elsewhere) are fetched lazily
+    const all = db.prepare(`SELECT a.symbol_id, a.name, a.args_json FROM annotations a JOIN symbols s ON s.id = a.symbol_id JOIN files f ON f.id = s.file_id
+      WHERE f.module_id = ?`).all(moduleId) as { symbol_id: number; name: string; args_json: string }[];
+    const ids = db.prepare('SELECT s.id FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.module_id = ?').all(moduleId) as { id: number }[];
+    for (const { id } of ids) this.bySymbol.set(id, []);
+    for (const a of all) this.bySymbol.get(a.symbol_id)?.push({ name: last(a.name), args: JSON.parse(a.args_json) });
     const metas = db.prepare(`SELECT s.name AS owner, a.name, a.args_json FROM annotations a JOIN symbols s ON s.id = a.symbol_id WHERE s.kind = 'annotation'`)
       .all() as { owner: string; name: string; args_json: string }[];
     for (const m of metas) {
@@ -135,7 +141,7 @@ class Runner {
 
   constructor(private readonly ctx: EnrichContext, private readonly rule: Rule) {
     this.db = ctx.db;
-    this.anns = new Annotations(ctx.db);
+    this.anns = new Annotations(ctx.db, ctx.module.id);
     this.symbols = ctx.db.prepare(`SELECT s.id, s.kind, s.name, s.parent_id, s.line_start AS line FROM symbols s JOIN files f ON f.id = s.file_id
       WHERE f.module_id = ? ORDER BY s.id`).all(ctx.module.id) as unknown as Sym[];
     for (const s of this.symbols) {
@@ -187,13 +193,15 @@ class Runner {
       if (!TYPE_KINDS.has(t.kind)) continue;
       if (ep.require_class && !ep.require_class.some((a) => this.anns.find(t.id, a))) continue;
       const prefixes = this.prefixes(t.id);
+      // Spring: a type-level mapping on the controller wins over one declared on the interface
+      const ownPrefix = ep.class_prefix ? this.anns.find(t.id, ep.class_prefix.annotation) !== null : false;
       for (const m of this.children.get(t.id) ?? []) {
         if (m.kind !== 'method') continue;
         let maps = this.mappings(m.id, ep.methods).map((x) => ({ ...x, prefixes }));
         if (maps.length === 0 && ep.inherit) {
           for (const o of overridden.all(m.id) as { id: number; parent_id: number | null }[]) {
             const om = this.mappings(o.id, ep.methods);
-            if (om.length) maps = [...maps, ...om.map((x) => ({ ...x, prefixes: o.parent_id === null ? [''] : this.prefixes(o.parent_id!) }))];
+            if (om.length) maps = [...maps, ...om.map((x) => ({ ...x, prefixes: ownPrefix || o.parent_id === null ? prefixes : this.prefixes(o.parent_id) }))];
           }
         }
         for (const x of maps) {
@@ -259,15 +267,18 @@ class Runner {
           return k.length ? k : null;
         };
         const services = r.class.service_arg ? known(this.values(t.id, cm.args, r.class.service_arg)) : null;
-        const urls = r.class.url_arg ? known(this.values(t.id, cm.args, r.class.url_arg)) : null;
+        const rawUrls = r.class.url_arg ? this.values(t.id, cm.args, r.class.url_arg) : null;
+        const urls = known(rawUrls);
         const prefixes = r.class.path_arg ? this.values(t.id, cm.args, r.class.path_arg) ?? [''] : [''];
-        // a concrete URL decides the target (Feign ignores the name for discovery when url is set); otherwise the service name
-        const bases: { service: string | null; path: string }[] = urls
-          ? urls.map((u) => {
-            const p = parseUrl(u);
-            return { service: serviceForUrl(this.db, p) ?? (p.host === null ? services?.[0] ?? null : null), path: p.path };
-          })
-          : (services ?? [null]).map((s) => ({ service: s, path: '' }));
+        // a concrete URL decides the target (Feign ignores the name for discovery when url is set) …
+        const bases: { service: string | null; path: string }[] = (urls ?? []).map((u) => {
+          const p = parseUrl(u);
+          return { service: serviceForUrl(this.db, p) ?? (p.host === null ? services?.[0] ?? null : null), path: p.path };
+        });
+        // … but when some profile has no usable url (empty / unresolved), discovery by name applies there
+        if (!urls || urls.length < (rawUrls?.length ?? 0)) {
+          for (const s of services ?? [null]) if (!bases.some((b) => b.service === s && b.path === '')) bases.push({ service: s, path: '' });
+        }
         for (const m of this.children.get(t.id) ?? []) {
           if (m.kind !== 'method') continue;
           const byHttp = new Map<string, RemoteCallVariant[]>();

@@ -113,21 +113,54 @@ export function runFrameworks(store: Store, root: string, configFiles: string[],
       }
       return list;
     };
+    type ModRow = { service_name: string | null; port: number | null; context_path: string | null };
     const moduleRow = db.prepare('SELECT service_name, port, context_path FROM modules WHERE id = ?');
-    const frameworkModule = (m: { id: number; name: string; path: string }): FrameworkModule => {
-      const r = moduleRow.get(m.id) as { service_name: string | null; port: number | null; context_path: string | null };
+    const dependents = db.prepare('SELECT module_id FROM module_deps WHERE depends_on_id = ?');
+    /**
+     * The service a module's concepts belong to: itself when it is a service, else the single service that depends on it
+     * (transitively, e.g. user-web ← user-app). Shared by several services or none → null (no guess, A1).
+     */
+    const ownerOf = (id: number): number | null => {
+      if ((moduleRow.get(id) as ModRow).service_name !== null) return id;
+      const owners = new Set<number>();
+      const seen = new Set<number>([id]);
+      let frontier = [id];
+      while (frontier.length) {
+        const next: number[] = [];
+        for (const f of frontier) {
+          for (const { module_id } of dependents.all(f) as { module_id: number }[]) {
+            if (seen.has(module_id)) continue;
+            seen.add(module_id);
+            if ((moduleRow.get(module_id) as ModRow).service_name !== null) owners.add(module_id);
+            else next.push(module_id);
+          }
+        }
+        frontier = next;
+      }
+      return owners.size === 1 ? [...owners][0] : null;
+    };
+    const frameworkModule = (m: { id: number; name: string; path: string }, owner: number | null): FrameworkModule => {
+      const r = moduleRow.get(owner ?? m.id) as ModRow;
       return {
         id: m.id, name: m.name, path: m.path, externalDeps: infoByPath.get(m.path)?.externalDeps ?? [],
         serviceName: r.service_name, port: r.port, contextPath: r.context_path,
       };
     };
 
-    const emit = makeEmit(store);
+    const baseEmit = makeEmit(store);
+    /** concepts found in a library module are attributed to its owning service */
+    const emitFor = (ownerId: number): Emit => ({
+      ...baseEmit,
+      endpoint: (e) => baseEmit.endpoint({ ...e, moduleId: ownerId }),
+      remoteCall: (e) => baseEmit.remoteCall({ ...e, moduleId: ownerId }),
+      channel: (e) => baseEmit.channel({ ...e, moduleId: ownerId }),
+    });
     const enabled: string[] = [];
     for (const p of plugins) {
       let n = 0;
       for (const m of modRows) {
-        const fm = frameworkModule(m);
+        const owner = ownerOf(m.id);
+        const fm = frameworkModule(m, owner);
         const d = p.detect;
         const always = !d.dependency?.length && !d.import?.length && !d.config?.length;
         const on = always
@@ -136,7 +169,10 @@ export function runFrameworks(store: Store, root: string, configFiles: string[],
           || (d.config?.some((x) => configOf(m.id).keys(x).length > 0) ?? false);
         if (!on) continue;
         n++;
-        p.enrich({ db, module: fm, config: configOf(m.id), emit });
+        const lib = owner !== null && owner !== m.id;
+        // a library module without its own config reads the owning service's config (placeholders in @Value etc.)
+        const config = lib && !(filesByModule.get(m.id)?.length) ? configOf(owner) : configOf(m.id);
+        p.enrich({ db, module: fm, config, emit: lib ? emitFor(owner) : baseEmit });
       }
       if (n > 0) enabled.push(`${p.id}:${n}`);
     }

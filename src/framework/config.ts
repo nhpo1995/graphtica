@@ -78,7 +78,7 @@ export function loadModuleConfig(root: string, files: string[], opts: ConfigOpti
 
   // base files first so profile files/documents override consistently
   const usable = files
-    .filter((f) => !f.includes('/src/test/') && CONFIG_FILE.test(f.slice(f.lastIndexOf('/') + 1)))
+    .filter((f) => !('/' + f).includes('/src/test/') && CONFIG_FILE.test(f.slice(f.lastIndexOf('/') + 1)))
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const rel of usable) {
     let text: string;

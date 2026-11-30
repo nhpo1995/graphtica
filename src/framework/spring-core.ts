@@ -12,12 +12,14 @@ export const springCoreServices: FrameworkPlugin = {
     if (!app) return;
     const rootName = ctx.db.prepare("SELECT value FROM meta WHERE key = 'root_name'").get() as { value: string } | undefined;
     const dirName = ctx.module.path === '' ? rootName?.value ?? ctx.module.name : path.posix.basename(ctx.module.path);
+    // values that still contain an unresolved placeholder (env vars, config server) are unknown, not names
+    const known = (v: string | null): string | null => (v && !v.includes('{*}') ? v : null);
     const port = Number(ctx.config.get('server.port'));
     ctx.emit.service({
       moduleId: ctx.module.id,
-      name: ctx.config.get('spring.application.name') || dirName,
+      name: known(ctx.config.get('spring.application.name')) ?? dirName,
       port: Number.isInteger(port) && port > 0 ? port : null,
-      contextPath: ctx.config.get('server.servlet.context-path') ?? ctx.config.get('spring.webflux.base-path'),
+      contextPath: known(ctx.config.get('server.servlet.context-path')) ?? known(ctx.config.get('spring.webflux.base-path')),
     });
   },
 };

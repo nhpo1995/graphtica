@@ -7,9 +7,15 @@ interface RcRow { id: number; http_method: string; module_id: number | null; var
 
 const methodOk = (a: string, b: string): boolean => a === 'ANY' || b === 'ANY' || a === b;
 
+/** Prefer endpoints whose method equals the call's exactly; several left → ambiguous (caller refuses to pick, A1). */
+function narrow(cands: EpRow[], method: string): EpRow[] {
+  const exact = cands.filter((e) => e.http_method === method);
+  return exact.length ? exact : cands;
+}
+
 /**
  * spec §7.5: link each remote call to an endpoint. Variants are tried in order, the first match wins.
- * - named service: endpoints of that service, same method (ANY matches all), equal normalized path; n matches → first, confidence 1/n
+ * - named service: endpoints of that service, same method (ANY matches all, exact method preferred), equal normalized path; exactly one → confidence 1, several → no link (A1)
  * - no service: same match across other modules' services; exactly one → confidence 0.5; several → no link (A1)
  * Linking is recomputed from scratch (callers wipe remote_calls before re-emitting).
  */
@@ -38,12 +44,11 @@ export function linkRemoteCalls(store: Store): void {
       let conf = 1;
       if (v.targetService !== null) {
         if (!knownServices.has(v.targetService)) continue;
-        const m = cands.filter((e) => e.service_name === v.targetService);
-        if (m.length === 0) continue;
+        const m = narrow(cands.filter((e) => e.service_name === v.targetService), rc.http_method);
+        if (m.length !== 1) continue;
         ep = m[0];
-        conf = 1 / m.length;
       } else {
-        const m = cands.filter((e) => e.service_name !== null && e.module_id !== rc.module_id);
+        const m = narrow(cands.filter((e) => e.service_name !== null && e.module_id !== rc.module_id), rc.http_method);
         if (m.length !== 1) continue;
         ep = m[0];
         conf = 0.5;

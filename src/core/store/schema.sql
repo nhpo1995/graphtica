@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS files (
   rank REAL DEFAULT 0, parse_ok INTEGER DEFAULT 1, generated INTEGER DEFAULT 0
 );
 
+CREATE INDEX IF NOT EXISTS idx_files_module ON files(module_id);
+
 CREATE TABLE IF NOT EXISTS file_context (
   file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
   package TEXT, imports_json TEXT

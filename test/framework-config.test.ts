@@ -88,3 +88,13 @@ describe('spring config reader', () => {
     expect(c.get('long')).toBe('abcdef');
   });
 });
+
+describe('review fixes (config)', () => {
+  it('root-module test resources are ignored', () => {
+    const c = cfg({
+      'src/main/resources/application.yml': 'spring:\n  application:\n    name: order-service\n',
+      'src/test/resources/application.yml': 'spring:\n  application:\n    name: order-test\n',
+    });
+    expect(c.get('spring.application.name')).toBe('order-service');
+  });
+});

@@ -44,7 +44,8 @@ export function urlVariants(db: DatabaseSync, urls: string[]): RemoteCallVariant
 function sitesOf(ctx: EnrichContext): CallRow[] {
   return ctx.db.prepare(`SELECT r.src_id, r.target_name, r.line, r.receiver_type, r.args_json, r.call_json FROM refs r
     JOIN symbols s ON s.id = r.src_id JOIN files f ON f.id = s.file_id
-    WHERE f.module_id = ? AND r.kind = 'call' AND r.id = r.site_id ORDER BY r.src_id, r.line, r.id`).all(ctx.module.id) as unknown as CallRow[];
+    WHERE f.module_id = ? AND r.kind = 'call' AND r.id = r.site_id AND (r.receiver_type IN (?, ?, ?) OR r.target_name = 'uri')
+    ORDER BY r.src_id, r.line, r.id`).all(ctx.module.id, REST_TEMPLATE, ...Object.keys(FLUENT)) as unknown as CallRow[];
 }
 
 const args = (r: CallRow): ArgValue[] => (r.args_json ? JSON.parse(r.args_json) : []);

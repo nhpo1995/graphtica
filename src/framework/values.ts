@@ -1,4 +1,14 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
+
+const stmtCache = new WeakMap<DatabaseSync, Map<string, StatementSync>>();
+/** prepared-statement cache per connection (resolveArg runs once per call site / annotation) */
+function prep(db: DatabaseSync, sql: string): StatementSync {
+  let m = stmtCache.get(db);
+  if (!m) stmtCache.set(db, (m = new Map()));
+  let st = m.get(sql);
+  if (!st) m.set(sql, (st = db.prepare(sql)));
+  return st;
+}
 import type { ArgValue, FileContext, ModuleConfig } from '../core/types.js';
 import { ANY_SEGMENT } from '../core/paths.js';
 
@@ -8,13 +18,13 @@ const UNKNOWN = [ANY_SEGMENT];
 interface SrcInfo { moduleId: number | null; context: FileContext; enclosing: number[] }
 
 function srcInfo(db: DatabaseSync, srcSymbolId: number): SrcInfo | null {
-  const row = db.prepare(`SELECT s.file_id, f.module_id, fc.imports_json FROM symbols s JOIN files f ON f.id = s.file_id
+  const row = prep(db, `SELECT s.file_id, f.module_id, fc.imports_json FROM symbols s JOIN files f ON f.id = s.file_id
     LEFT JOIN file_context fc ON fc.file_id = f.id WHERE s.id = ?`).get(srcSymbolId) as { file_id: number; module_id: number | null; imports_json: string | null } | undefined;
   if (!row) return null;
   const context: FileContext = row.imports_json ? JSON.parse(row.imports_json) : { packageName: '', singleImports: {}, wildcardImports: [], staticImports: [] };
   // enclosing types, nearest first (the symbol itself if it is a type)
   const enclosing: number[] = [];
-  const parentOf = db.prepare('SELECT parent_id, kind FROM symbols WHERE id = ?');
+  const parentOf = prep(db, 'SELECT parent_id, kind FROM symbols WHERE id = ?');
   let cur: number | null = srcSymbolId;
   while (cur !== null) {
     const r = parentOf.get(cur) as { parent_id: number | null; kind: string } | undefined;
@@ -27,10 +37,10 @@ function srcInfo(db: DatabaseSync, srcSymbolId: number): SrcInfo | null {
 
 /** Values of one field symbol: literal constant, or @Value placeholder resolved via config. null = unknown. */
 function fieldValues(db: DatabaseSync, config: ModuleConfig, fieldId: number): string[] | null {
-  const c = db.prepare('SELECT value, value_expr FROM constants WHERE symbol_id = ?').get(fieldId) as { value: string | null; value_expr: string | null } | undefined;
+  const c = prep(db, 'SELECT value, value_expr FROM constants WHERE symbol_id = ?').get(fieldId) as { value: string | null; value_expr: string | null } | undefined;
   if (!c) return null;
   if (c.value !== null) return [c.value];
-  const hasValueAnn = db.prepare("SELECT 1 FROM annotations WHERE symbol_id = ? AND name IN ('Value', 'org.springframework.beans.factory.annotation.Value')").get(fieldId);
+  const hasValueAnn = prep(db, "SELECT 1 FROM annotations WHERE symbol_id = ? AND name IN ('Value', 'org.springframework.beans.factory.annotation.Value')").get(fieldId);
   if (hasValueAnn && c.value_expr !== null) return config.resolve(c.value_expr);
   return null;
 }
@@ -51,7 +61,7 @@ function valuesOf(db: DatabaseSync, config: ModuleConfig, fieldIds: number[]): s
 function lookupConstant(db: DatabaseSync, config: ModuleConfig, srcSymbolId: number, name: string): string[] | null {
   const info = srcInfo(db, srcSymbolId);
   if (!info) return null;
-  const byFqn = db.prepare("SELECT s.id, f.module_id FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.fqn = ? AND s.kind = 'field'");
+  const byFqn = prep(db, "SELECT s.id, f.module_id FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.fqn = ? AND s.kind = 'field'");
   const exact = (fqn: string): number[] => {
     const rows = byFqn.all(fqn) as { id: number; module_id: number | null }[];
     const same = rows.filter((r) => r.module_id === info.moduleId);
@@ -59,7 +69,7 @@ function lookupConstant(db: DatabaseSync, config: ModuleConfig, srcSymbolId: num
   };
   const dot = name.lastIndexOf('.');
   if (dot < 0) {
-    const field = db.prepare("SELECT id FROM symbols WHERE parent_id = ? AND name = ? AND kind = 'field'");
+    const field = prep(db, "SELECT id FROM symbols WHERE parent_id = ? AND name = ? AND kind = 'field'");
     for (const t of info.enclosing) {
       const f = field.get(t, name) as { id: number } | undefined;
       if (f) return valuesOf(db, config, [f.id]);
@@ -96,7 +106,7 @@ function lookupConstant(db: DatabaseSync, config: ModuleConfig, srcSymbolId: num
     if (ids.length) return valuesOf(db, config, ids);
   }
   // nested type of an enclosing type, e.g. Outer.Topics.X used inside Outer
-  const rows = db.prepare("SELECT s.id, f.module_id FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.kind = 'field' AND s.fqn LIKE ? ESCAPE '\\'")
+  const rows = prep(db, "SELECT s.id, f.module_id FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.kind = 'field' AND s.fqn LIKE ? ESCAPE '\\'")
     .all(`%.${qual.replace(/[\\%_]/g, (c) => `\\${c}`)}#${member.replace(/[\\%_]/g, (c) => `\\${c}`)}`) as { id: number; module_id: number | null }[];
   const same = rows.filter((r) => r.module_id === info.moduleId);
   return valuesOf(db, config, (same.length ? same : rows).map((r) => r.id));
@@ -149,6 +159,6 @@ export function serviceForUrl(db: DatabaseSync, u: { host: string | null; port: 
   const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(u.host);
   if (!LOCAL_HOSTS.has(u.host) && !isIp) return u.host;
   if (u.port === null) return null;
-  const rows = db.prepare('SELECT service_name FROM modules WHERE port = ? AND service_name IS NOT NULL').all(u.port) as { service_name: string }[];
+  const rows = prep(db, 'SELECT service_name FROM modules WHERE port = ? AND service_name IS NOT NULL').all(u.port) as { service_name: string }[];
   return rows.length === 1 ? rows[0].service_name : null;
 }

@@ -82,10 +82,31 @@ describe('linker', () => {
     expect(row(store, rc[0])).toMatchObject({ endpoint_id: ep[0], confidence: 1, target_service: 'inv', path_norm: '/stock' });
   });
 
-  it('several endpoints with the same mapping → first, split confidence', () => {
-    const { store, ep, rc } = setup([{ svc: 'users', method: 'GET', path: '/u' }, { svc: 'users', method: 'ANY', path: '/u' }],
+  it('exact method beats ANY on the same path', () => {
+    const { store, ep, rc } = setup([{ svc: 'users', method: 'ANY', path: '/u' }, { svc: 'users', method: 'GET', path: '/u' }],
       [{ svc: 'orders', method: 'GET', variants: [{ targetService: 'users', path: '/u' }] }]);
     linkRemoteCalls(store);
-    expect(row(store, rc[0])).toMatchObject({ endpoint_id: ep[0], confidence: 0.5 });
+    expect(row(store, rc[0])).toMatchObject({ endpoint_id: ep[1], confidence: 1 });
+  });
+
+  it('two modules with the same service name and path → no link (A1)', () => {
+    const store0 = setup([{ svc: 'users', method: 'GET', path: '/u' }], []);
+    const { store } = store0;
+    const m2 = store.upsertModule({ name: 'users2', path: 'users2', buildTool: null, parentPath: null });
+    store.db.prepare("UPDATE modules SET service_name = 'users' WHERE id = ?").run(m2);
+    const f = store.insertFile({ moduleId: m2, path: 'users2/F.java', lang: 'java', hash: 'h', mtime: 0, size: 0, loc: 1, parseOk: true, generated: false });
+    const sid = Number(store.db.prepare("INSERT INTO symbols(file_id, kind, name, fqn) VALUES (?, 'method', 'm', 'u2#m()')").run(f).lastInsertRowid);
+    store.db.prepare("INSERT INTO endpoints(symbol_id, http_method, path, path_norm, module_id) VALUES (?, 'GET', '/u', '/u', ?)").run(sid, m2);
+    const rcId = Number(store.db.prepare("INSERT INTO remote_calls(symbol_id, client, target_service, http_method, path, path_norm, line, confidence, module_id, variants_json) VALUES (?, 'x', 'users', 'GET', '/u', '/u', 1, 1, ?, ?)")
+      .run(sid, m2, JSON.stringify([{ targetService: 'users', path: '/u' }])).lastInsertRowid);
+    linkRemoteCalls(store);
+    expect(row(store, rcId).endpoint_id).toBeNull();
+  });
+
+  it('ANY call against GET and POST on the same path → no link', () => {
+    const { store, rc } = setup([{ svc: 'users', method: 'GET', path: '/u' }, { svc: 'users', method: 'POST', path: '/u' }],
+      [{ svc: 'orders', method: 'ANY', variants: [{ targetService: 'users', path: '/u' }] }]);
+    linkRemoteCalls(store);
+    expect(row(store, rc[0]).endpoint_id).toBeNull();
   });
 });

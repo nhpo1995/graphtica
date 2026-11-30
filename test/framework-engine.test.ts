@@ -136,6 +136,21 @@ describe('yaml engine', () => {
     expect(endpoints(store)).toEqual(['GET /api/users app.UsersController#list()']);
   });
 
+  it('inherited mapping uses the controller class prefix when it has one', () => {
+    const { store } = synth([
+      { key: 'api', kind: 'interface', name: 'UsersApi', anns: [['RequestMapping', { value: s('/v1') }]] },
+      { key: 'al', kind: 'method', name: 'get', parent: 'api', anns: [['GetMapping', { value: s('/users/{id}') }]] },
+      { key: 'c', kind: 'class', name: 'UsersController', anns: [['RestController', {}], ['RequestMapping', { value: s('/api') }]] },
+      { key: 'cl', kind: 'method', name: 'get', parent: 'c' },
+      { key: 'api2', kind: 'interface', name: 'OrdersApi' },
+      { key: 'ol', kind: 'method', name: 'list', parent: 'api2', anns: [['GetMapping', { value: s('/orders') }]] },
+      { key: 'c2', kind: 'class', name: 'OrdersController', anns: [['RestController', {}], ['RequestMapping', { value: s('/shop') }]] },
+      { key: 'cl2', kind: 'method', name: 'list', parent: 'c2' },
+    ], [['cl', 'al'], ['cl2', 'ol']]);
+    runFrameworks(store, tmpDir(), [], { plugins: pluginFromYaml(SPRING_WEB, 'web.yaml') });
+    expect(endpoints(store)).toEqual(['GET /shop/orders app.OrdersController#list()', 'GET /api/users/{*} app.UsersController#get()']);
+  });
+
   it('context path from the module service is prepended', () => {
     const { store } = synth([
       { key: 'c', kind: 'class', name: 'C', anns: [['RestController', {}]] },
