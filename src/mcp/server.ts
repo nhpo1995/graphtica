@@ -11,6 +11,7 @@ import { symbolContext } from '../query/symbol-context.js';
 import { callers, callees } from '../query/call-graph.js';
 import { search } from '../query/search.js';
 import { status } from '../query/status.js';
+import { endpoint } from '../query/endpoint.js';
 
 export interface McpOptions {
   /** Minimum time between incremental refreshes before a tool call (P3 replaces this with fs.watch). */
@@ -81,6 +82,11 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
     description: 'Search text in indexed source files; scope=code (default) ignores comments and commented-out code, scope=comment searches only comments/javadoc.',
     inputSchema: { query: z.string(), regex: z.boolean().optional(), scope: z.enum(['code', 'comment', 'all']).optional(), glob: z.string().optional(), limit, offset },
   }, (a) => withStore((r, s) => search(r, s, a)));
+
+  server.registerTool('endpoint', {
+    description: 'Find an HTTP endpoint (e.g. `POST /orders`, `/orders`, or handler name) and show its handler and call chain down to repositories, remote calls (across services) and Kafka topics.',
+    inputSchema: { query: z.string(), limit, offset },
+  }, (a) => withStore((_r, s) => endpoint(s, a)));
 
   server.registerTool('status', {
     description: 'Index health: file/symbol counts, share of resolved references, and whether CODEMAP.md is fresh or stale. Call once at session start.',
