@@ -27,6 +27,8 @@ export interface CallSite {
   argCount: number;
   argTypes: (string | null)[];
   receiver: Receiver;
+  /** constructor call `new X(...)`; name is the simple type name */
+  isNew?: true;
 }
 
 export interface ExtractedSymbol {
