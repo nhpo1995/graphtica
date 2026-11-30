@@ -12,6 +12,7 @@ The user is a Java/Spring developer and communicates in Vietnamese — reply in 
 
 - **Spec (binding):** `docs/superpowers/specs/2026-11-30-graphtica-design.md`. When code, plan and spec disagree, the spec wins. Items marked **[call]** are designer decisions that may be revisited; the rest were chosen by the user.
 - **Plans:** `docs/superpowers/plans/`. The MVP is split into P1–P4: P1 (core + Java indexer + basic MCP) and P2 (Spring framework plugins + cross-service linker + `endpoint`/`service_map`/`impact`/`module_overview` tools) are done; P3 = `fs.watch` freshness, Claude Code plugin, `setup claude|codex`, AGENTS.md markers, npm packaging; P4 = benchmark.
+- **Backlog:** `docs/backlog.md` — deferred work (with source PR/commit and target phase) and standing behaviour decisions. **Read it before writing the plan for a new phase**, and update it in the same PR when you finish or defer something.
 - Diagrams and rationale: `docs/idea-overview.md`.
 
 ## Commands
