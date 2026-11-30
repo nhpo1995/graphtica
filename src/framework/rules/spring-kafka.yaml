@@ -1,0 +1,6 @@
+# Spring Kafka listeners (spec §7.3 spring-kafka). Producers: kafka-producer.ts.
+id: spring-kafka
+language: java
+detect: { dependency: [spring-kafka], import: [org.springframework.kafka] }
+channels:
+  - { annotation: KafkaListener, broker: kafka, direction: consume, arg: [topics, value] }

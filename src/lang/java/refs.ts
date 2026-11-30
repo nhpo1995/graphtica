@@ -32,6 +32,11 @@ function lookup(ctx: Ctx, name: string): { found: boolean; type: string | null }
   return { found: false, type: null };
 }
 
+/** bound to a local variable / parameter in an enclosing scope (fields excluded) */
+function isLocal(ctx: Ctx, name: string): boolean {
+  return ctx.scopes.some((s) => s.has(name));
+}
+
 function receiverOf(obj: Node | null, ctx: Ctx): Receiver {
   if (!obj) return { kind: 'none' };
   switch (obj.type) {
@@ -151,14 +156,14 @@ function walkBody(n: Node, ctx: Ctx): void {
       break;
     case 'method_invocation': {
       const call = callSiteOf(n, ctx);
-      ctx.refs.push({ srcLocalId: ctx.src, kind: 'call', targetName: call.name, line: n.startPosition.row + 1, call, args: argsOf(n).map(toArgValue) });
+      ctx.refs.push({ srcLocalId: ctx.src, kind: 'call', targetName: call.name, line: n.startPosition.row + 1, call, args: argsOf(n).map((a) => toArgValue(a, (x) => isLocal(ctx, x))) });
       break;
     }
     case 'object_creation_expression': {
       const tn = typeText(n.childForFieldName('type')) ?? '?';
       const args = argsOf(n);
       const call: CallSite = { name: lastSegment(tn), argCount: args.length, argTypes: args.map((a) => argTypeOf(a, ctx)), receiver: { kind: 'none' }, isNew: true };
-      ctx.refs.push({ srcLocalId: ctx.src, kind: 'call', targetName: call.name, line: n.startPosition.row + 1, call, args: args.map(toArgValue) });
+      ctx.refs.push({ srcLocalId: ctx.src, kind: 'call', targetName: call.name, line: n.startPosition.row + 1, call, args: args.map((a) => toArgValue(a, (x) => isLocal(ctx, x))) });
       break;
     }
     default:
@@ -225,13 +230,34 @@ export function extractJavaRefs(tree: Tree, symbols: ExtractedSymbol[], annotati
 
     if (typeKinds.has(s.kind)) {
       const sup = node.childForFieldName('superclass');
-      if (sup) pushType(s.localId, 'extends', typeText(sup.namedChild(0)), sup.startPosition.row + 1);
+      // type arguments of supertypes (e.g. JpaRepository<User, Long>) → uses_type, skipping the type's own type variables
+      const typeVars = new Set<string>();
+      for (const tp of node.childForFieldName('type_parameters')?.namedChildren ?? []) {
+        const n = tp?.namedChildren.find((c): c is Node => c !== null && c.type === 'type_identifier');
+        if (n) typeVars.add(n.text);
+      }
+      const pushTypeArgs = (t: Node) => {
+        const args = t.namedChildren.find((c): c is Node => c !== null && c.type === 'type_arguments');
+        for (const a of args?.namedChildren ?? []) {
+          if (!a || a.type === 'wildcard') continue;
+          const name = typeText(a);
+          if (name !== null && !typeVars.has(baseType(name)!)) pushType(s.localId, 'uses_type', name, a.startPosition.row + 1);
+          pushTypeArgs(a);
+        }
+      };
+      const supType = sup?.namedChild(0) ?? null;
+      if (sup) pushType(s.localId, 'extends', typeText(supType), sup.startPosition.row + 1);
+      if (supType) pushTypeArgs(supType);
       const ifaces = node.childForFieldName('interfaces')
         ?? node.namedChildren.find((c): c is Node => c !== null && c.type === 'extends_interfaces') ?? null;
       if (ifaces) {
         const list = ifaces.namedChildren.find((c): c is Node => c !== null && c.type === 'type_list');
         const kind = s.kind === 'interface' ? 'extends' : 'implements';
-        for (const t of list?.namedChildren ?? []) if (t) pushType(s.localId, kind, typeText(t), t.startPosition.row + 1);
+        for (const t of list?.namedChildren ?? []) {
+          if (!t) continue;
+          pushType(s.localId, kind, typeText(t), t.startPosition.row + 1);
+          pushTypeArgs(t);
+        }
       }
       // injection
       const anns = annOf(s.localId);

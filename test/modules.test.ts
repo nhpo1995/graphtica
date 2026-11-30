@@ -54,3 +54,34 @@ describe('module discovery', () => {
     expect(moduleForFile(mods, 'other/Y.java')!.path).toBe('');
   });
 });
+
+describe('external deps (P2)', () => {
+  const dep = (g: string, a: string) => `<dependency><groupId>${g}</groupId><artifactId>${a}</artifactId></dependency>`;
+  it('maven externalDeps include parent POM deps', async () => {
+    const mods = await modulesOf({
+      'pom.xml': pom('parent', `<modules><module>svc</module></modules><dependencies>${dep('org.springframework.boot', 'spring-boot-starter-web')}</dependencies>`),
+      'svc/pom.xml': pom('svc', `<dependencies>${dep('org.springframework.kafka', 'spring-kafka')}</dependencies>`),
+    });
+    expect(mods.find((m) => m.path === 'svc')!.externalDeps).toEqual([
+      'org.springframework.boot:spring-boot-starter-web',
+      'org.springframework.kafka:spring-kafka',
+    ]);
+  });
+  it('gradle externalDeps from string notation', async () => {
+    const mods = await modulesOf({
+      'build.gradle': "dependencies {\n  implementation 'org.springframework.boot:spring-boot-starter-web'\n  implementation(\"org.springframework.cloud:spring-cloud-starter-openfeign:4.1.0\")\n}\n",
+    });
+    expect(mods[0].externalDeps).toEqual([
+      'org.springframework.boot:spring-boot-starter-web',
+      'org.springframework.cloud:spring-cloud-starter-openfeign',
+    ]);
+  });
+  it('openApiGenerator flag', async () => {
+    const mods = await modulesOf({
+      'a/pom.xml': pom('a', '<build><plugins><plugin><groupId>org.openapitools</groupId><artifactId>openapi-generator-maven-plugin</artifactId></plugin></plugins></build>'),
+      'b/pom.xml': pom('b'),
+    });
+    expect(mods.find((m) => m.path === 'a')!.openApiGenerator).toBe(true);
+    expect(mods.find((m) => m.path === 'b')!.openApiGenerator).toBe(false);
+  });
+});

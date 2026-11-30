@@ -47,17 +47,19 @@ program.command('init').argument('[dir]', 'workspace root (the parent folder of 
 
 program.command('index').argument('[dir]', 'any folder inside the workspace', '.')
   .option('--full', 'rebuild the index from scratch')
-  .action(async (dir: string, o: { full?: boolean }) => {
+  .option('--profile <name>', 'Spring profile whose config values are primary')
+  .action(async (dir: string, o: { full?: boolean; profile?: string }) => {
     const root = requireRoot(dir);
-    console.log(fmt(await indexWorkspace(root, { full: !!o.full })));
+    console.log(fmt(await indexWorkspace(root, { full: !!o.full, profile: o.profile })));
     console.log(`CODEMAP.md written to ${root}`);
   });
 
 program.command('update').argument('<files...>', 'files to reindex')
-  .action(async (files: string[]) => {
+  .option('--profile <name>', 'Spring profile whose config values are primary')
+  .action(async (files: string[], o: { profile?: string }) => {
     const root = requireRoot(process.cwd());
     const rel = files.map((f) => path.relative(root, path.resolve(f)).split(path.sep).join('/'));
-    console.log(fmt(await indexWorkspace(root, { onlyPaths: rel })));
+    console.log(fmt(await indexWorkspace(root, { onlyPaths: rel, profile: o.profile })));
   });
 
 program.command('map').argument('[dir]', 'any folder inside the workspace', '.')
@@ -91,8 +93,9 @@ program.command('status').argument('[dir]', 'any folder inside the workspace', '
 
 program.command('mcp').argument('[dir]', 'any folder inside the workspace', '.')
   .description('run the MCP server over stdio')
-  .action(async (dir: string) => {
-    await runMcpStdio(path.resolve(dir));
+  .option('--profile <name>', 'Spring profile whose config values are primary')
+  .action(async (dir: string, o: { profile?: string }) => {
+    await runMcpStdio(path.resolve(dir), { profile: o.profile });
   });
 
 program.parseAsync(process.argv).catch((e: unknown) => {

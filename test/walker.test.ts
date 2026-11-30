@@ -38,3 +38,22 @@ describe('walker', () => {
     expect(r.files.map((f) => f.path)).toEqual(['a/build.gradle.kts', 'settings.gradle']);
   });
 });
+
+describe('walker config files (P2)', () => {
+  it('collects application config files but not other resources', async () => {
+    const root = tmpDir();
+    writeTree(root, {
+      'svc/src/main/resources/application.yml': 'a: 1',
+      'svc/src/main/resources/application-dev.properties': 'a=2',
+      'svc/src/main/resources/logback.xml': '<x/>',
+      'svc/src/main/resources/bootstrap.yml': 'b: 1',
+      'svc/src/main/java/A.java': 'class A {}',
+    });
+    const r = await walk(root, ['.java']);
+    expect(r.files.map((f) => f.path)).toEqual([
+      'svc/src/main/java/A.java',
+      'svc/src/main/resources/application-dev.properties',
+      'svc/src/main/resources/application.yml',
+    ]);
+  });
+});

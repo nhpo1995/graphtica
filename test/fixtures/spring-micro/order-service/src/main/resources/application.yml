@@ -1,0 +1,9 @@
+spring:
+  application:
+    name: order-service
+server:
+  port: 8082
+inventory:
+  url: http://localhost:8083
+app:
+  audit-topic: audit

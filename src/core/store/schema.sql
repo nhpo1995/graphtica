@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS files (
   rank REAL DEFAULT 0, parse_ok INTEGER DEFAULT 1, generated INTEGER DEFAULT 0
 );
 
+CREATE INDEX IF NOT EXISTS idx_files_module ON files(module_id);
+
 CREATE TABLE IF NOT EXISTS file_context (
   file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
   package TEXT, imports_json TEXT
@@ -54,17 +56,20 @@ CREATE TABLE IF NOT EXISTS tags (symbol_id INTEGER REFERENCES symbols(id) ON DEL
 
 CREATE TABLE IF NOT EXISTS endpoints (
   id INTEGER PRIMARY KEY, symbol_id INTEGER REFERENCES symbols(id) ON DELETE CASCADE,
-  http_method TEXT, path TEXT, path_norm TEXT
+  http_method TEXT, path TEXT, path_norm TEXT,
+  module_id INTEGER REFERENCES modules(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS remote_calls (
   id INTEGER PRIMARY KEY, symbol_id INTEGER REFERENCES symbols(id) ON DELETE CASCADE,
   client TEXT, target_service TEXT, http_method TEXT, path TEXT, path_norm TEXT,
   endpoint_id INTEGER REFERENCES endpoints(id) ON DELETE SET NULL,
-  line INTEGER, confidence REAL DEFAULT 1.0
+  line INTEGER, confidence REAL DEFAULT 1.0,
+  module_id INTEGER REFERENCES modules(id) ON DELETE CASCADE, variants_json TEXT
 );
 CREATE TABLE IF NOT EXISTS channels (
   id INTEGER PRIMARY KEY, symbol_id INTEGER REFERENCES symbols(id) ON DELETE CASCADE,
-  broker TEXT, direction TEXT, name TEXT, line INTEGER
+  broker TEXT, direction TEXT, name TEXT, line INTEGER,
+  module_id INTEGER REFERENCES modules(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS entities (symbol_id INTEGER REFERENCES symbols(id) ON DELETE CASCADE, table_name TEXT);
 

@@ -4,9 +4,15 @@
   "description": "Local code map for AI coding agents: index a Java/Spring workspace into a graph and query it over MCP.",
   "license": "MIT",
   "type": "module",
-  "bin": { "graphtica": "dist/cli/index.js" },
-  "engines": { "node": ">=22.13" },
-  "files": ["dist", "src/core/store/schema.sql"],
+  "bin": {
+    "graphtica": "dist/cli/index.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc && node scripts/copy-assets.mjs",
     "test": "vitest run",

@@ -82,3 +82,38 @@ describe('codemap', () => {
     expect(md).toContain('# CODEMAP — java-basic');
   });
 });
+
+describe('codemap service sections (P2)', () => {
+  async function micro(): Promise<string> {
+    const root = copyFixture('spring-micro');
+    initRoot(root);
+    await indexWorkspace(root);
+    return root;
+  }
+
+  it('services table, per-service sections, stable', async () => {
+    const root = await micro();
+    const s = openStore(dbPath(root));
+    const md = renderCodemap(s);
+    expect(renderCodemap(s)).toBe(md);
+    s.close();
+    expect(md).toMatch(/^# CODEMAP — spring-micro \(4 services, 4 modules, \d+ files\)$/m);
+    expect(md).toContain('## Services');
+    expect(md).toContain('| service | port | path | endpoints | calls |');
+    expect(md).toContain('| order-service | 8082 | order-service/ | 2 | HTTP inventory-service (1), user-service (1), external api.stripe.com (1); kafka audit, order-created |');
+    expect(md).toContain('| gateway | 8080 | gateway/ | 0 | routes /orders/** -> order-service; /users/** -> user-service |');
+    expect(md).toContain('## order-service');
+    expect(md).toMatch(/^POST \/orders → OrderController#create  order-service\/src\/main\/java\/com\/shop\/order\/OrderController\.java:\d+$/m);
+    expect(md).toContain('Entities: User(user)');
+    expect(md).toContain('endpoint');
+    expect(md).toContain('impact');
+  });
+
+  it('small budget keeps the whole services table', async () => {
+    const root = await micro();
+    const s = openStore(dbPath(root));
+    const md = renderCodemap(s, { budgetTokens: 300 });
+    s.close();
+    for (const svc of ['gateway', 'inventory-service', 'order-service', 'user-service']) expect(md).toContain(`| ${svc} |`);
+  });
+});

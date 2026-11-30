@@ -25,7 +25,9 @@ function stringLiteral(node: Node): string {
   return t.slice(1, -1).replace(/\\(.)/g, (_m, c: string) => (c === 'n' ? '\n' : c === 't' ? '\t' : c));
 }
 
-export function toArgValue(node: Node | null): ArgValue {
+/** isLocal: names bound to a local variable or parameter at this point — their runtime value is unknown (never a same-named field). */
+export function toArgValue(node: Node | null, isLocal?: (name: string) => boolean): ArgValue {
+  const rec = (n: Node | null): ArgValue => toArgValue(n, isLocal);
   if (!node) return { kind: 'unknown' };
   switch (node.type) {
     case 'string_literal':
@@ -41,19 +43,21 @@ export function toArgValue(node: Node | null): ArgValue {
     case 'false':
       return { kind: 'bool', value: false };
     case 'identifier':
+      if (isLocal?.(node.text)) return { kind: 'unknown' };
+      return { kind: 'name', name: node.text };
     case 'field_access':
     case 'scoped_identifier':
       return { kind: 'name', name: node.text.replace(/\s+/g, '') };
     case 'class_literal':
       return { kind: 'class', typeName: typeText(node.namedChild(0)) ?? node.text };
     case 'parenthesized_expression':
-      return toArgValue(node.namedChild(0));
+      return rec(node.namedChild(0));
     case 'element_value_array_initializer':
     case 'array_initializer':
-      return { kind: 'array', items: node.namedChildren.filter((c): c is Node => c !== null && c.type !== 'line_comment' && c.type !== 'block_comment').map(toArgValue) };
+      return { kind: 'array', items: node.namedChildren.filter((c): c is Node => c !== null && c.type !== 'line_comment' && c.type !== 'block_comment').map(rec) };
     case 'binary_expression': {
       if (node.childForFieldName('operator')?.text !== '+') return { kind: 'unknown' };
-      const parts = [toArgValue(node.childForFieldName('left')), toArgValue(node.childForFieldName('right'))]
+      const parts = [rec(node.childForFieldName('left')), rec(node.childForFieldName('right'))]
         .flatMap((p) => (p.kind === 'concat' ? p.parts : [p]));
       if (parts.every((p) => p.kind === 'string' || p.kind === 'number')) {
         return { kind: 'string', value: parts.map((p) => (p.kind === 'string' ? p.value : String((p as { value: number }).value))).join('') };

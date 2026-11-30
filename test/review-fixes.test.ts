@@ -202,3 +202,12 @@ describe('I8: concurrent writers wait instead of failing', () => {
     s.close();
   });
 });
+
+describe('P2: supertype type arguments', () => {
+  it('incremental equals full when entity file is added later', async () => {
+    await incEqualsFull(
+      { 'pom.xml': POM('m'), 'p/UserRepository.java': 'package p;\npublic interface UserRepository extends Repo<User, Long> {}\n', 'p/Repo.java': 'package p;\npublic interface Repo<E, I> {}\n' },
+      { 'p/User.java': 'package p;\npublic class User {}\n' },
+    );
+  });
+});

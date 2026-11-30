@@ -1,0 +1,14 @@
+# Spring Cloud OpenFeign declarative clients (spec §7.3 openfeign).
+id: openfeign
+language: java
+detect: { dependency: [spring-cloud-starter-openfeign], import: [org.springframework.cloud.openfeign] }
+remote_interfaces:
+  - client: feign
+    class: { annotation: FeignClient, service_arg: [name, value], url_arg: url, path_arg: path }
+    methods:
+      - { annotation: GetMapping, http: GET, arg: [value, path] }
+      - { annotation: PostMapping, http: POST, arg: [value, path] }
+      - { annotation: PutMapping, http: PUT, arg: [value, path] }
+      - { annotation: DeleteMapping, http: DELETE, arg: [value, path] }
+      - { annotation: PatchMapping, http: PATCH, arg: [value, path] }
+      - { annotation: RequestMapping, http_from_arg: method, arg: [value, path] }

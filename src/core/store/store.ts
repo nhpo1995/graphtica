@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import type { Extracted } from '../types.js';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 function loadSchema(): string {
   return fs.readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
