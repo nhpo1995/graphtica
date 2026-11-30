@@ -225,13 +225,34 @@ export function extractJavaRefs(tree: Tree, symbols: ExtractedSymbol[], annotati
 
     if (typeKinds.has(s.kind)) {
       const sup = node.childForFieldName('superclass');
-      if (sup) pushType(s.localId, 'extends', typeText(sup.namedChild(0)), sup.startPosition.row + 1);
+      // type arguments of supertypes (e.g. JpaRepository<User, Long>) → uses_type, skipping the type's own type variables
+      const typeVars = new Set<string>();
+      for (const tp of node.childForFieldName('type_parameters')?.namedChildren ?? []) {
+        const n = tp?.namedChildren.find((c): c is Node => c !== null && c.type === 'type_identifier');
+        if (n) typeVars.add(n.text);
+      }
+      const pushTypeArgs = (t: Node) => {
+        const args = t.namedChildren.find((c): c is Node => c !== null && c.type === 'type_arguments');
+        for (const a of args?.namedChildren ?? []) {
+          if (!a || a.type === 'wildcard') continue;
+          const name = typeText(a);
+          if (name !== null && !typeVars.has(baseType(name)!)) pushType(s.localId, 'uses_type', name, a.startPosition.row + 1);
+          pushTypeArgs(a);
+        }
+      };
+      const supType = sup?.namedChild(0) ?? null;
+      if (sup) pushType(s.localId, 'extends', typeText(supType), sup.startPosition.row + 1);
+      if (supType) pushTypeArgs(supType);
       const ifaces = node.childForFieldName('interfaces')
         ?? node.namedChildren.find((c): c is Node => c !== null && c.type === 'extends_interfaces') ?? null;
       if (ifaces) {
         const list = ifaces.namedChildren.find((c): c is Node => c !== null && c.type === 'type_list');
         const kind = s.kind === 'interface' ? 'extends' : 'implements';
-        for (const t of list?.namedChildren ?? []) if (t) pushType(s.localId, kind, typeText(t), t.startPosition.row + 1);
+        for (const t of list?.namedChildren ?? []) {
+          if (!t) continue;
+          pushType(s.localId, kind, typeText(t), t.startPosition.row + 1);
+          pushTypeArgs(t);
+        }
       }
       // injection
       const anns = annOf(s.localId);

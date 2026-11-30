@@ -97,3 +97,22 @@ describe('java refs', () => {
     expect(by('stream').call!.receiver).toEqual({ kind: 'var', name: 'list', declaredType: 'java.util.List' });
   });
 });
+
+describe('supertype type arguments (P2)', () => {
+  it('supertype type arguments emit uses_type', () => {
+    const { refs, symbols } = run('p/UserRepository.java', 'package p;\ninterface UserRepository extends JpaRepository<User, Long> {}\n');
+    const id = symId(symbols, 'p.UserRepository');
+    const own = refs.filter((r) => r.srcLocalId === id).map((r) => `${r.kind} ${r.targetName}`).sort();
+    expect(own).toEqual(['extends JpaRepository', 'uses_type Long', 'uses_type User']);
+  });
+  it('nested type arguments are included', () => {
+    const { refs, symbols } = run('p/R.java', 'package p;\nclass R implements Function<Map<String, List<User>>, Long> {}\n');
+    const id = symId(symbols, 'p.R');
+    expect(refs.filter((r) => r.srcLocalId === id && r.kind === 'uses_type').map((r) => r.targetName).sort()).toEqual(['List', 'Long', 'Map', 'String', 'User']);
+  });
+  it('type variables of the declaring type are skipped', () => {
+    const { refs, symbols } = run('p/Box.java', 'package p;\nclass Box<T> implements Supplier<T> {}\n');
+    const id = symId(symbols, 'p.Box');
+    expect(refs.filter((r) => r.srcLocalId === id && r.kind === 'uses_type')).toEqual([]);
+  });
+});
