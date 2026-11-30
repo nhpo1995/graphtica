@@ -7,7 +7,7 @@ const COLUMNS = 's.id, s.kind, s.name, s.fqn, s.signature, f.path, s.line_start 
 const FROM = 'symbols s JOIN files f ON f.id = s.file_id LEFT JOIN modules m ON m.id = f.module_id';
 
 /** Prefix matches (FTS) first, then names containing the query anywhere (e.g. "Service" → UserService). */
-export function findSymbol(store: Store, q: { query: string; kind?: SymbolKind; module?: string; limit?: number; offset?: number }): string {
+export function findSymbol(store: Store, q: { query: string; kind?: SymbolKind; module?: string; service?: string; limit?: number; offset?: number }): string {
   const tokens = q.query.match(/[A-Za-z0-9_$]+/g) ?? [];
   if (tokens.length === 0) return `No symbol matches "${q.query}".`;
   const filters: string[] = [];
@@ -19,6 +19,10 @@ export function findSymbol(store: Store, q: { query: string; kind?: SymbolKind; 
   if (q.module) {
     filters.push('(m.path = ? OR m.name = ?)');
     filterArgs.push(q.module, q.module);
+  }
+  if (q.service) {
+    filters.push('m.service_name = ?');
+    filterArgs.push(q.service);
   }
   const extra = filters.length ? ` AND ${filters.join(' AND ')}` : '';
 

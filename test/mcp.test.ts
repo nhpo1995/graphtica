@@ -28,7 +28,7 @@ describe('mcp server', () => {
   it('lists exactly the registered tools', async () => {
     const c = await connect(tmpDir());
     const tools = (await c.listTools()).tools.map((t) => t.name).sort();
-    expect(tools).toEqual(['callees', 'callers', 'endpoint', 'find_symbol', 'search', 'status', 'symbol_context']);
+    expect(tools).toEqual(['callees', 'callers', 'endpoint', 'find_symbol', 'module_overview', 'search', 'service_map', 'status', 'symbol_context']);
   });
 
   it('answers queries from an indexed workspace, from a subfolder', async () => {
