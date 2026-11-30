@@ -51,8 +51,20 @@ export class Store {
     this.db.close();
   }
 
+  private txDepth = 0;
+
+  /** Reentrant: nested calls join the outer transaction. */
   tx<T>(fn: () => T): T {
+    if (this.txDepth > 0) {
+      this.txDepth++;
+      try {
+        return fn();
+      } finally {
+        this.txDepth--;
+      }
+    }
     this.db.exec('BEGIN');
+    this.txDepth = 1;
     try {
       const r = fn();
       this.db.exec('COMMIT');
@@ -60,6 +72,8 @@ export class Store {
     } catch (e) {
       this.db.exec('ROLLBACK');
       throw e;
+    } finally {
+      this.txDepth = 0;
     }
   }
 
