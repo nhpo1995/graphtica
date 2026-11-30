@@ -1,0 +1,14 @@
+# Test-only rule file (spec §10): proves the concept layer is not tied to Spring/Java.
+id: nestjs
+language: typescript
+endpoints:
+  require_class: [Controller]
+  class_prefix: { annotation: Controller, arg: [value, path] }
+  methods:
+    - { annotation: Get, http: GET, arg: [value, path] }
+    - { annotation: Post, http: POST, arg: [value, path] }
+    - { annotation: Put, http: PUT, arg: [value, path] }
+    - { annotation: Delete, http: DELETE, arg: [value, path] }
+tags:
+  - { annotation: Controller, key: stereotype, value: controller }
+  - { annotation: Injectable, key: stereotype, value: service }

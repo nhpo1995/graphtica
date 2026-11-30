@@ -137,3 +137,18 @@ export function resolveArg(db: DatabaseSync, config: ModuleConfig, srcSymbolId: 
   for (const r of raw(db, config, srcSymbolId, v)) out.push(...(r.includes('${') ? config.resolve(r) : [r]));
   return [...new Set(out)].slice(0, MAX_RESULTS);
 }
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1']);
+
+/**
+ * Host of a parsed URL → service name. A plain host name is taken as the service id (Eureka / k8s style);
+ * localhost or an IP with a port maps to the one service listening on that port; otherwise null.
+ */
+export function serviceForUrl(db: DatabaseSync, u: { host: string | null; port: number | null }): string | null {
+  if (u.host === null) return null;
+  const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(u.host);
+  if (!LOCAL_HOSTS.has(u.host) && !isIp) return u.host;
+  if (u.port === null) return null;
+  const rows = db.prepare('SELECT service_name FROM modules WHERE port = ? AND service_name IS NOT NULL').all(u.port) as { service_name: string }[];
+  return rows.length === 1 ? rows[0].service_name : null;
+}
