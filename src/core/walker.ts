@@ -47,8 +47,9 @@ export async function walk(root: string, extensions: string[]): Promise<WalkResu
       const abs = path.join(absDir, e.name);
       if (e.isDirectory()) {
         if (ALWAYS_SKIP.has(e.name)) continue;
-        if (isIgnored(local, rel, true)) continue;
         const genChild = BUILD_DIRS[e.name];
+        // build dirs are almost always gitignored; their generated-sources child is indexed anyway
+        if (genChild === undefined && !generated && isIgnored(local, rel, true)) continue;
         if (genChild !== undefined) {
           const g = path.join(abs, genChild);
           try {
@@ -60,7 +61,7 @@ export async function walk(root: string, extensions: string[]): Promise<WalkResu
       } else if (e.isFile()) {
         const ext = path.extname(e.name).toLowerCase();
         if (!exts.has(ext) && !BUILD_FILES.has(e.name)) continue;
-        if (isIgnored(local, rel, false)) continue;
+        if (!generated && isIgnored(local, rel, false)) continue;
         let st;
         try {
           st = await fs.stat(abs);

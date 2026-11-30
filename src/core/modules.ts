@@ -24,13 +24,20 @@ function read(root: string, rel: string): string {
   }
 }
 
-interface Raw { path: string; buildTool: 'maven' | 'gradle'; name: string; artifactDeps: string[]; projectDeps: string[] }
+interface Raw { path: string; buildTool: 'maven' | 'gradle'; name: string; group: string | null; artifactDeps: { group: string | null; artifact: string }[]; projectDeps: string[] }
 
 function parseMaven(root: string, rel: string, dir: string): Raw {
   const xml = new XMLParser({ ignoreAttributes: true }).parse(read(root, rel)) as any;
   const project = xml?.project ?? {};
-  const deps = asArray(project?.dependencies?.dependency).map((d: any) => String(d?.artifactId ?? '')).filter(Boolean);
-  return { path: dir, buildTool: 'maven', name: String(project.artifactId ?? (path.basename(dir) || path.basename(root))), artifactDeps: deps, projectDeps: [] };
+  const group = project.groupId ?? project.parent?.groupId ?? null;
+  const ownGroup = group === null ? null : String(group);
+  const deps = asArray(project?.dependencies?.dependency)
+    .map((d: any) => {
+      const g = d?.groupId === undefined ? null : String(d.groupId);
+      return { group: g === '${project.groupId}' || g === '${groupId}' ? ownGroup : g, artifact: String(d?.artifactId ?? '') };
+    })
+    .filter((d) => d.artifact !== '');
+  return { path: dir, buildTool: 'maven', name: String(project.artifactId ?? (path.basename(dir) || path.basename(root))), group: ownGroup, artifactDeps: deps, projectDeps: [] };
 }
 
 function settingsOf(root: string, dir: string, settingsDirs: Set<string>): string | null {
@@ -77,12 +84,30 @@ export function discoverModules(root: string, files: WalkedFile[]): ModuleInfo[]
           projectDeps.push(gradlePath(sd ?? dir, m[1]));
         }
       }
-      raws.set(dir, { path: dir, buildTool: 'gradle', name, artifactDeps: [], projectDeps });
+      raws.set(dir, { path: dir, buildTool: 'gradle', name, group: null, artifactDeps: [], projectDeps });
     }
   }
 
-  const byArtifact = new Map<string, string>();
-  for (const r of raws.values()) if (r.buildTool === 'maven') byArtifact.set(r.name, r.path);
+  const byArtifact = new Map<string, Raw[]>();
+  for (const r of raws.values()) {
+    if (r.buildTool !== 'maven') continue;
+    const list = byArtifact.get(r.name) ?? [];
+    list.push(r);
+    byArtifact.set(r.name, list);
+  }
+  /** groupId:artifactId match; if still ambiguous, the module sharing the longest directory prefix; else none. */
+  const pick = (from: Raw, dep: { group: string | null; artifact: string }): string | null => {
+    let cands = byArtifact.get(dep.artifact) ?? [];
+    if (dep.group !== null) cands = cands.filter((c) => c.group === null || c.group === dep.group);
+    if (cands.length <= 1) return cands[0]?.path ?? null;
+    const common = (a: string, b: string) => {
+      const x = a.split('/'); const y = b.split('/'); let i = 0;
+      while (i < x.length && i < y.length && x[i] === y[i]) i++;
+      return i;
+    };
+    const scored = cands.map((c) => ({ c, n: common(from.path, c.path) })).sort((a, b) => b.n - a.n);
+    return scored[0].n > scored[1].n ? scored[0].c.path : null;
+  };
 
   const result: ModuleInfo[] = [];
   for (const r of raws.values()) {
@@ -94,8 +119,8 @@ export function discoverModules(root: string, files: WalkedFile[]): ModuleInfo[]
     }
     const deps = new Set<string>();
     for (const a of r.artifactDeps) {
-      const p = byArtifact.get(a);
-      if (p !== undefined && p !== r.path) deps.add(p);
+      const p = pick(r, a);
+      if (p !== null && p !== r.path) deps.add(p);
     }
     for (const p of r.projectDeps) if (raws.has(p) && p !== r.path) deps.add(p);
     result.push({ name: r.name, path: r.path, buildTool: r.buildTool, parentPath: parent, dependsOnPaths: [...deps].sort() });

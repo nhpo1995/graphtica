@@ -45,13 +45,14 @@ function syncModules(store: Store, root: string, files: WalkedFile[]) {
   return { mods, ids };
 }
 
-function recomputeOverrides(store: Store, changedFileIds: number[]): void {
+function recomputeOverrides(store: Store, changedFileIds: number[], extraTypeIds: number[] = []): void {
   store.db.prepare("DELETE FROM refs WHERE kind = 'overrides' AND target_id IS NULL").run();
-  if (changedFileIds.length === 0) return;
+  if (changedFileIds.length === 0 && extraTypeIds.length === 0) return;
   const index = createSymbolIndex(store);
   const placeholders = changedFileIds.map(() => '?').join(',');
-  const changedTypes = (store.db.prepare(`SELECT id FROM symbols WHERE file_id IN (${placeholders}) AND kind IN ('class','interface','enum','record','annotation')`)
+  const changedTypes = changedFileIds.length === 0 ? [] : (store.db.prepare(`SELECT id FROM symbols WHERE file_id IN (${placeholders}) AND kind IN ('class','interface','enum','record','annotation')`)
     .all(...changedFileIds) as { id: number }[]).map((r) => r.id);
+  for (const id of extraTypeIds) if (!changedTypes.includes(id)) changedTypes.push(id);
   const affected = new Set<number>(changedTypes);
   // subtypes (transitively) of changed types
   let frontier = changedTypes;
@@ -172,6 +173,7 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       toRemove.push(p);
     }
 
+    let moduleGraphChanged = false;
     store.tx(() => {
       const { mods, ids } = syncModules(store, root, w.files);
       const moduleIdOf = (p: string): number | null => {
@@ -181,7 +183,46 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       const setMod = store.db.prepare('UPDATE files SET module_id = ? WHERE path = ?');
       for (const f of sources) if (known.has(f.path)) setMod.run(moduleIdOf(f.path), f.path);
 
+      // module graph changes (pom/gradle edits) change type-resolution preferences everywhere
+      const moduleFp = mods.map((m) => `${m.path}|${m.name}|${m.dependsOnPaths.join(',')}`).join('\n');
+      const prevModuleFp = store.getMeta('module_fp');
+      const modulesChanged = prevModuleFp !== null && prevModuleFp !== moduleFp;
+      store.setMeta('module_fp', moduleFp);
+
       const deleting = [...toRemove, ...toChange.map((c) => c.f.path)];
+      // types defined in files being deleted, plus their subtypes (transitively): calls whose receiver is one of
+      // these types may now resolve differently (new override, changed supertype, removed type)
+      const typeFqns = new Set<string>();
+      const subtypeIds = new Set<number>();
+      if (deleting.length) {
+        const typesIn = store.db.prepare(`SELECT s.id, s.fqn FROM symbols s JOIN files f ON f.id = s.file_id
+          WHERE f.path = ? AND s.kind IN ('class','interface','enum','record','annotation')`);
+        const subsOf = store.db.prepare(`SELECT s.id, s.fqn FROM refs r JOIN symbols s ON s.id = r.src_id
+          WHERE r.kind IN ('extends','implements') AND r.target_id = ?`);
+        let frontier: number[] = [];
+        for (const p of deleting) {
+          for (const t of typesIn.all(p) as { id: number; fqn: string }[]) {
+            typeFqns.add(t.fqn);
+            frontier.push(t.id);
+          }
+        }
+        const seen = new Set(frontier);
+        while (frontier.length) {
+          const next: number[] = [];
+          for (const id of frontier) {
+            for (const s of subsOf.all(id) as { id: number; fqn: string }[]) {
+              typeFqns.add(s.fqn);
+              if (!seen.has(s.id)) {
+                seen.add(s.id);
+                subtypeIds.add(s.id);
+                next.push(s.id);
+              }
+            }
+          }
+          frontier = next;
+        }
+      }
+
       // refs elsewhere pointing into files being deleted → re-resolve their whole source symbol (covers chained calls)
       const affectedSrc = new Set<number>();
       if (deleting.length) {
@@ -241,21 +282,41 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       }
 
       // re-resolve set
-      const sites = new Set<number>(newSites);
-      const srcSites = store.db.prepare("SELECT id FROM refs WHERE src_id = ? AND id = site_id AND kind != 'overrides'");
-      for (const s of affectedSrc) for (const r of srcSites.all(s) as { id: number }[]) sites.add(r.id);
-      if (insertedNames.size) {
-        const nulls = store.db.prepare("SELECT id, target_name FROM refs WHERE target_id IS NULL AND resolved = 1 AND id = site_id AND kind != 'overrides'").all() as { id: number; target_name: string }[];
-        for (const r of nulls) if (insertedNames.has(r.target_name) || insertedNames.has(lastSegment(r.target_name))) sites.add(r.id);
+      if (modulesChanged) {
+        resolveSites(store, 'all');
+        recomputeOverrides(store, (store.db.prepare('SELECT id FROM files').all() as { id: number }[]).map((r) => r.id));
+        moduleGraphChanged = true;
+      } else {
+        const sites = new Set<number>(newSites);
+        const srcSites = store.db.prepare("SELECT id FROM refs WHERE src_id = ? AND id = site_id AND kind != 'overrides'");
+        for (const s of affectedSrc) for (const r of srcSites.all(s) as { id: number }[]) sites.add(r.id);
+        // types (re)defined in this run: anything that names them may now bind differently (e.g. shadowing a wildcard import)
+        const insertedTypeNames = new Set<string>();
+        if (changedFileIds.length) {
+          const typeRows = store.db.prepare(`SELECT name, fqn FROM symbols WHERE file_id IN (${changedFileIds.map(() => '?').join(',')})
+            AND kind IN ('class','interface','enum','record','annotation')`).all(...changedFileIds) as { name: string; fqn: string }[];
+          for (const t of typeRows) {
+            insertedTypeNames.add(t.name);
+            typeFqns.add(t.fqn);
+          }
+        }
+        const candidates = store.db.prepare("SELECT id, kind, target_id, target_name, receiver_type FROM refs WHERE resolved = 1 AND id = site_id AND kind != 'overrides'")
+          .all() as { id: number; kind: string; target_id: number | null; target_name: string; receiver_type: string | null }[];
+        for (const r of candidates) {
+          const tn = lastSegment(r.target_name);
+          if (r.target_id === null && (insertedNames.has(r.target_name) || insertedNames.has(tn))) sites.add(r.id);
+          else if (r.kind !== 'call' && insertedTypeNames.has(tn)) sites.add(r.id);
+          else if (r.receiver_type !== null && (typeFqns.has(r.receiver_type) || insertedTypeNames.has(lastSegment(r.receiver_type)))) sites.add(r.id);
+        }
+        if (sites.size) resolveSites(store, [...sites]);
+        recomputeOverrides(store, changedFileIds, [...subtypeIds]);
       }
-      if (sites.size) resolveSites(store, [...sites]);
-      recomputeOverrides(store, changedFileIds);
       store.setMeta('indexed_at', new Date().toISOString());
       store.setMeta('graphtica_version', GRAPHTICA_VERSION);
       store.setMeta('skipped_large', String(stats.skippedLarge));
     });
 
-    const anyChange = stats.added + stats.changed + stats.removed > 0;
+    const anyChange = moduleGraphChanged || stats.added + stats.changed + stats.removed > 0;
     store.setMeta('root_name', path.basename(path.resolve(root)));
     if (anyChange) computeRanks(store);
     if (anyChange || !fs.existsSync(path.join(root, 'CODEMAP.md'))) writeCodemap(root, store);

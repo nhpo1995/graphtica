@@ -87,7 +87,7 @@ describe('java refs', () => {
     const { refs } = run('L.java', src);
     const by = (n: string) => refs.find((r) => r.kind === 'call' && r.targetName === n)!;
     expect(by('bar').call!.receiver).toEqual({ kind: 'type', typeName: 'Foo' });
-    expect(by('go').call!.receiver).toEqual({ kind: 'var', name: 'x', declaredType: null });
+    expect(by('go').call!.receiver).toEqual({ kind: 'unknown' });
     expect(by('open').call!.receiver).toEqual({ kind: 'var', name: 'b', declaredType: 'Box' });
     expect(by('open').call!.argTypes).toEqual(['String']);
     expect(by('Box').call!.receiver).toEqual({ kind: 'none' });

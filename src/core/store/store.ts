@@ -29,7 +29,7 @@ export function openStore(dbPath: string): Store {
       db = new DatabaseSync(dbPath);
     }
   }
-  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   if (dbPath !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   db.exec(loadSchema());
   const store = new Store(db);
@@ -63,7 +63,7 @@ export class Store {
         this.txDepth--;
       }
     }
-    this.db.exec('BEGIN');
+    this.db.exec('BEGIN IMMEDIATE');
     this.txDepth = 1;
     try {
       const r = fn();

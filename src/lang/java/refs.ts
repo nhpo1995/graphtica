@@ -40,7 +40,8 @@ function receiverOf(obj: Node | null, ctx: Ctx): Receiver {
       return { kind: 'super' };
     case 'identifier': {
       const l = lookup(ctx, obj.text);
-      if (l.found) return { kind: 'var', name: obj.text, declaredType: baseType(l.type) };
+      // a known local/field whose type we could not infer: never fall back to a same-named field
+      if (l.found) return l.type === null ? { kind: 'unknown' } : { kind: 'var', name: obj.text, declaredType: baseType(l.type) };
       return isTypeLike(obj.text) ? { kind: 'type', typeName: obj.text } : { kind: 'var', name: obj.text, declaredType: null };
     }
     case 'field_access': {

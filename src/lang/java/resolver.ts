@@ -19,12 +19,19 @@ const strip = (t: string): string => t.replace(/(\[\])+$/, '');
 interface TypeResult { ids: number[]; fqn: string | null }
 const NONE: TypeResult = { ids: [], fqn: null };
 
-function argMatches(arg: string | null, param: string): boolean {
-  if (arg === null) return true;
-  const a = simple(arg);
-  const p = simple(param);
-  if (a === p || p === 'Object') return true;
-  return BOXING[a] === p || BOXING[p] === a;
+/** JDK value types whose identity we can compare reliably (no project subtypes possible). */
+const VALUE_TYPES = new Set(['String', ...Object.keys(BOXING), ...Object.values(BOXING)]);
+const box = (t: string): string => BOXING[t] ?? t;
+
+/** exact: same type; unknown: can't tell (subtypes, generics, unknown arg); mismatch: definitely incompatible. */
+function argMatch(arg: string | null, param: string): 'exact' | 'unknown' | 'mismatch' {
+  if (arg === null) return 'unknown';
+  const a = box(simple(arg));
+  const p = box(simple(param));
+  if (a === p) return 'exact';
+  if (VALUE_TYPES.has(a) && VALUE_TYPES.has(p)) return 'mismatch';
+  if (a === 'String' && p !== 'Object' && p !== 'CharSequence' && p !== 'Comparable' && p !== 'Serializable') return 'mismatch';
+  return 'unknown';
 }
 
 export class JavaResolver implements Resolver {
@@ -148,20 +155,39 @@ export class JavaResolver implements Resolver {
     return last !== undefined && last.endsWith('[]') && call.argCount >= p.length - 1;
   }
 
+  /** Drop candidates a known argument type rules out; keep those with the most exact matches. */
   private byArgs(cands: IndexedSymbol[], call: CallSite): IndexedSymbol[] {
-    if (cands.length <= 1) return cands;
-    const filtered = cands.filter((m) => (m.paramTypes ?? []).every((p, i) => i >= call.argTypes.length || argMatches(call.argTypes[i], strip(p))));
-    return filtered.length ? filtered : cands;
+    const scored: { m: IndexedSymbol; exact: number }[] = [];
+    for (const m of cands) {
+      let exact = 0;
+      let ok = true;
+      (m.paramTypes ?? []).forEach((p, i) => {
+        if (i >= call.argTypes.length) return;
+        const r = argMatch(call.argTypes[i], strip(p));
+        if (r === 'mismatch') ok = false;
+        else if (r === 'exact') exact++;
+      });
+      if (ok) scored.push({ m, exact });
+    }
+    const best = Math.max(-1, ...scored.map((s) => s.exact));
+    return scored.filter((s) => s.exact === best).map((s) => s.m);
   }
 
+  /** Name+arity matches across each candidate type's whole hierarchy (overriders shadow same-signature ancestors). */
   private findMethod(typeIds: number[], call: CallSite): IndexedSymbol[] {
+    const out: IndexedSymbol[] = [];
     for (const t of typeIds) {
+      const bySig = new Map<string, IndexedSymbol>();
       for (const h of this.hierarchy(t)) {
-        const ms = this.index.members(h, call.name).filter((m) => m.kind === 'method' && this.arity(m, call));
-        if (ms.length) return this.byArgs(ms, call);
+        for (const m of this.index.members(h, call.name)) {
+          if (m.kind !== 'method' || !this.arity(m, call)) continue;
+          const sig = (m.paramTypes ?? []).map((p) => simple(p)).join(',');
+          if (!bySig.has(sig)) bySig.set(sig, m);
+        }
       }
+      out.push(...this.byArgs([...bySig.values()], call));
     }
-    return [];
+    return out;
   }
 
   private split(ids: number[]): { symbolId: number; confidence: number }[] {
