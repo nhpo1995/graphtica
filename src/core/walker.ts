@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import ignore, { type Ignore } from 'ignore';
+import { byCodeUnit } from './format.js';
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -83,6 +84,6 @@ export async function walk(root: string, extensions: string[]): Promise<WalkResu
 
   await visit(path.resolve(root), '', [], false);
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  skippedLarge.sort();
+  skippedLarge.sort(byCodeUnit);
   return { files, skippedLarge };
 }

@@ -1,3 +1,4 @@
+import { byCodeUnit } from '../src/core/format.js';
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -99,7 +100,7 @@ describe('cross-service links (golden)', () => {
   const dumpLinks = (r: string): string[] => query(r, `SELECT s.fqn, rc.client, rc.http_method, rc.path_norm, m.service_name AS svc, es.fqn AS ep, rc.confidence
       FROM remote_calls rc JOIN symbols s ON s.id = rc.symbol_id LEFT JOIN endpoints e ON e.id = rc.endpoint_id
       LEFT JOIN symbols es ON es.id = e.symbol_id LEFT JOIN modules m ON m.id = e.module_id`)
-    .map((x) => `${x.fqn} ${x.client} ${x.http_method} ${x.path_norm} -> ${x.ep ? `${x.svc} ${x.ep} ${x.confidence}` : '(none)'}`).sort();
+    .map((x) => `${x.fqn} ${x.client} ${x.http_method} ${x.path_norm} -> ${x.ep ? `${x.svc} ${x.ep} ${x.confidence}` : '(none)'}`).sort(byCodeUnit);
 
   it('links', () => {
     expect(dumpLinks(root)).toEqual([

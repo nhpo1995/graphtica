@@ -63,7 +63,7 @@ const nonGeneratedFirst = (xs: TypeEntry[]): TypeEntry[] => [...xs.filter((x) =>
 /** `com.x.OrderController#create(OrderRequest)` → `OrderController#create` */
 function shortHandler(fqn: string): string {
   const [type, method] = fqn.split('#');
-  return `${type.slice(type.lastIndexOf('.') + 1)}#${(method ?? '').replace(/\(.*$/, '')}`;
+  return `${type.slice(type.lastIndexOf('.') + 1)}#${(method ?? '').split('(')[0]}`;
 }
 
 /** Greedy fill: append items while the estimate stays within budget. */

@@ -14,7 +14,8 @@ function scopeOf(store: Store, q: { module?: string; path?: string }): Scope | s
     return { title: `Module ${m.name}  (${m.path === '' ? '(root)' : m.path}/${svc})`, where: 'f.module_id = ?', args: [m.id] };
   }
   if (q.path) {
-    const p = q.path.replace(/\\/g, '/').replace(/\/+$/, '');
+    let p = q.path.replace(/\\/g, '/');
+    while (p.endsWith('/')) p = p.slice(0, -1);
     const esc = p.replace(/[\\%_]/g, (c) => `\\${c}`);
     const n = (store.db.prepare("SELECT COUNT(*) AS c FROM files WHERE path = ? OR path LIKE ? ESCAPE '\\'").get(p, `${esc}/%`) as { c: number }).c;
     if (n === 0) return `No indexed file under "${q.path}".`;

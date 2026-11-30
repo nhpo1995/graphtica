@@ -3,6 +3,7 @@ import path from 'node:path';
 import { parseAllDocuments } from 'yaml';
 import { CONFIG_FILE } from '../core/walker.js';
 import { ANY_SEGMENT } from '../core/paths.js';
+import { byCodeUnit } from '../core/format.js';
 
 import type { ModuleConfig } from '../core/types.js';
 
@@ -35,21 +36,47 @@ function docProfiles(doc: Record<string, any> | null): string[] {
   return p.split(',').map((x) => x.trim()).filter((x) => x !== '' && !x.startsWith('!'));
 }
 
+/** odd number of trailing backslashes = line continuation */
+function endsWithContinuation(line: string): boolean {
+  let n = 0;
+  for (let i = line.length - 1; i >= 0 && line[i] === '\\'; i--) n++;
+  return n % 2 === 1;
+}
+
+const unescape = (s: string): string => s.replace(/\\(.)/g, '$1');
+const isSpace = (c: string): boolean => c === ' ' || c === '\t' || c === '\f';
+
+/** java.util.Properties key/value split: key ends at the first unescaped '=', ':' or whitespace. Linear scan, no regex backtracking. */
+function splitProperty(line: string): [string, string] {
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i];
+    if (c === '\\') {
+      i += 2;
+      continue;
+    }
+    if (c === '=' || c === ':' || isSpace(c)) break;
+    i++;
+  }
+  const key = line.slice(0, Math.min(i, line.length));
+  let j = i;
+  while (j < line.length && isSpace(line[j])) j++;
+  if (j < line.length && (line[j] === '=' || line[j] === ':')) j++;
+  while (j < line.length && isSpace(line[j])) j++;
+  return [key, line.slice(j)];
+}
+
 function parseProperties(text: string): Layer {
   const out: Layer = new Map();
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    let line = lines[i].replace(/^\s+/, '');
+    let line = lines[i].trimStart();
     if (line === '' || line.startsWith('#') || line.startsWith('!')) continue;
-    while (/(^|[^\\])(\\\\)*\\$/.test(line) && i + 1 < lines.length) {
-      line = line.slice(0, -1) + lines[++i].replace(/^\s+/, '');
+    while (endsWithContinuation(line) && i + 1 < lines.length) {
+      line = line.slice(0, -1) + lines[++i].trimStart();
     }
-    const m = line.match(/^((?:\\.|[^=:\s])+)\s*[=:\s]\s*(.*)$/);
-    if (!m) {
-      out.set(line.trim(), '');
-      continue;
-    }
-    out.set(m[1].replace(/\\(.)/g, '$1'), m[2].replace(/\\(.)/g, '$1'));
+    const [key, value] = splitProperty(line);
+    out.set(unescape(key), unescape(value));
   }
   return out;
 }
@@ -79,7 +106,7 @@ export function loadModuleConfig(root: string, files: string[], opts: ConfigOpti
   // base files first so profile files/documents override consistently
   const usable = files
     .filter((f) => !('/' + f).includes('/src/test/') && CONFIG_FILE.test(f.slice(f.lastIndexOf('/') + 1)))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    .sort(byCodeUnit);
   for (const rel of usable) {
     let text: string;
     try {
@@ -119,7 +146,7 @@ export function loadModuleConfig(root: string, files: string[], opts: ConfigOpti
   // variant layers: primary, then base (when forced), then other profiles merged over base
   const layers: Layer[] = [primary];
   if (forced) layers.push(base);
-  for (const p of [...profiles.keys()].sort()) {
+  for (const p of [...profiles.keys()].sort(byCodeUnit)) {
     if (p === forced) continue;
     layers.push(new Map([...base, ...profiles.get(p)!]));
   }
@@ -184,7 +211,7 @@ export function loadModuleConfig(root: string, files: string[], opts: ConfigOpti
       for (const l of [base, ...profiles.values()]) {
         for (const k of l.keys()) if (k === prefix || k.startsWith(`${prefix}.`) || k.startsWith(`${prefix}[`)) ks.add(k);
       }
-      return [...ks].sort();
+      return [...ks].sort(byCodeUnit);
     },
   };
 }

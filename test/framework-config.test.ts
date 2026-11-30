@@ -98,3 +98,13 @@ describe('review fixes (config)', () => {
     expect(c.get('spring.application.name')).toBe('order-service');
   });
 });
+
+describe('properties parser edge cases', () => {
+  it('whitespace separator, empty value, escaped separator in key', () => {
+    const c = cfg({ [`${R}/application.properties`]: 'server.port 9090\nempty=\na\\:b=c\nspaced   =   v w\n' });
+    expect(c.get('server.port')).toBe('9090');
+    expect(c.get('empty')).toBe('');
+    expect(c.get('a:b')).toBe('c');
+    expect(c.get('spaced')).toBe('v w');
+  });
+});

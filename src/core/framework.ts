@@ -23,7 +23,7 @@ export interface FrameworkRunOptions {
 export const RULES_FILE = 'rules.yaml';
 
 export function frameworkFingerprint(root: string, configFiles: WalkedFile[], profile: string | undefined): string {
-  const h = crypto.createHash('sha1');
+  const h = crypto.createHash('sha256');
   for (const f of [...configFiles].sort((a, b) => (a.path < b.path ? -1 : 1))) h.update(`${f.path}|${f.size}|${f.mtimeMs}\n`);
   try {
     h.update(fs.readFileSync(path.join(root, GRAPHTICA_DIR, RULES_FILE)));

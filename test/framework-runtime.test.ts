@@ -1,3 +1,4 @@
+import { byCodeUnit } from '../src/core/format.js';
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -59,7 +60,7 @@ describe('framework runtime', () => {
       'c/pom.xml': POM('c'),
       'c/p/C.java': 'package p;\npublic class C {}\n',
     });
-    expect(seen.sort()).toEqual(['a', 'b']);
+    expect(seen.sort(byCodeUnit)).toEqual(['a', 'b']);
     expect(rows(root, "SELECT value FROM meta WHERE key = 'plugins_enabled'")[0].value).toBe('fake:2');
   });
 

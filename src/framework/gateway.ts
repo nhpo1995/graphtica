@@ -27,9 +27,9 @@ export const springCloudGateway: FrameworkPlugin = {
         for (let j = 0; ; j++) {
           const p = ctx.config.get(`${prefix}[${i}].predicates[${j}]`);
           if (p === null) break;
-          const m = p.match(/^\s*Path\s*=\s*(.+)$/);
-          if (!m) continue;
-          for (const pattern of m[1].split(',').map((x) => x.trim()).filter(Boolean)) {
+          const eq = p.indexOf('=');
+          if (eq < 0 || p.slice(0, eq).trim() !== 'Path') continue;
+          for (const pattern of p.slice(eq + 1).split(',').map((x) => x.trim()).filter(Boolean)) {
             ctx.emit.tag({ symbolId: app.id, key: 'gateway_route', value: `${pattern} -> ${target}` });
           }
         }

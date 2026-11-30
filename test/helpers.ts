@@ -41,7 +41,7 @@ export async function dumpConcepts(root: string): Promise<string[]> {
       ...q(`SELECT s.fqn, r.client, r.http_method, r.target_service, r.path_norm, r.variants_json, r.line, r.confidence, es.fqn AS ep
         FROM remote_calls r JOIN symbols s ON s.id = r.symbol_id LEFT JOIN endpoints e ON e.id = r.endpoint_id LEFT JOIN symbols es ON es.id = e.symbol_id`)
         .map((r) => `remote ${r.fqn} ${r.client} ${r.http_method} ${r.target_service} ${r.path_norm} ${r.variants_json} ${r.line} ${r.confidence} -> ${r.ep}`),
-    ].sort();
+    ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   } finally {
     s.close();
   }

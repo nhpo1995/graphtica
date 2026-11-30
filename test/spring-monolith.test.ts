@@ -1,3 +1,4 @@
+import { byCodeUnit } from '../src/core/format.js';
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,7 +31,7 @@ describe('spring monolith', () => {
   });
 
   it('endpoints', () => {
-    const rows = q('SELECT e.http_method AS m, e.path_norm AS p, s.fqn FROM endpoints e JOIN symbols s ON s.id = e.symbol_id').map((r) => `${r.m} ${r.p} ${r.fqn}`).sort();
+    const rows = q('SELECT e.http_method AS m, e.path_norm AS p, s.fqn FROM endpoints e JOIN symbols s ON s.id = e.symbol_id').map((r) => `${r.m} ${r.p} ${r.fqn}`).sort(byCodeUnit);
     expect(rows).toEqual([
       'GET /shop/api/customers com.shop.web.CustomersController#list()',
       'GET /shop/orders/search com.shop.web.OrderController#search(String)',

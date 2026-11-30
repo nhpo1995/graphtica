@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { XMLParser } from 'fast-xml-parser';
 import type { WalkedFile } from './walker.js';
+import { byCodeUnit } from './format.js';
 
 export interface ModuleInfo {
   name: string;
@@ -149,7 +150,7 @@ export function discoverModules(root: string, files: WalkedFile[]): ModuleInfo[]
         up = up === '' ? null : dirOf(up);
       }
     }
-    result.push({ name: r.name, path: r.path, buildTool: r.buildTool, parentPath: parent, dependsOnPaths: [...deps].sort(), externalDeps: [...external].sort(), openApiGenerator: r.openApi });
+    result.push({ name: r.name, path: r.path, buildTool: r.buildTool, parentPath: parent, dependsOnPaths: [...deps].sort(byCodeUnit), externalDeps: [...external].sort(byCodeUnit), openApiGenerator: r.openApi });
   }
   return result.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }

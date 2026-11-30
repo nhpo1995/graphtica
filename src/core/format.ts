@@ -1,3 +1,9 @@
+/** Deterministic string order by UTF-16 code unit (locale-independent, unlike localeCompare). */
+export function byCodeUnit(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
 export function loc(path: string, line: number): string {
   return `${path}:${line}`;
 }

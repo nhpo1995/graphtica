@@ -6,7 +6,7 @@ import { directCallees } from './call-graph.js';
 
 const MAX_DEPTH = 4;
 const MAX_LIST = 10;
-const HTTP = /^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|ANY)\s+(.+)$/i;
+const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS', 'ANY']);
 
 export interface EndpointRow { id: number; symbol_id: number; http_method: string; path: string; path_norm: string; service: string | null }
 
@@ -25,9 +25,10 @@ export function endpointHeader(store: Store, e: EndpointRow): string {
 
 function findEndpoints(store: Store, query: string): EndpointRow[] {
   const q = query.trim();
-  const m = q.match(HTTP);
-  const method = m ? m[1].toUpperCase() : null;
-  const rest = m ? m[2].trim() : q;
+  const sp = q.search(/\s/);
+  const head = sp < 0 ? '' : q.slice(0, sp).toUpperCase();
+  const method = HTTP_METHODS.has(head) ? head : null;
+  const rest = method ? q.slice(sp).trim() : q;
   const methodOk = (e: EndpointRow) => method === null || e.http_method === method || e.http_method === 'ANY';
   const order = ' ORDER BY e.path_norm, e.http_method, e.id';
   if (rest.startsWith('/')) {
