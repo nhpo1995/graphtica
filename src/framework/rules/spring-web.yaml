@@ -1,0 +1,17 @@
+# Spring MVC / WebFlux annotated endpoints (spec §7.3 spring-web).
+id: spring-web
+language: java
+detect:
+  dependency: [spring-boot-starter-web, spring-boot-starter-webflux, spring-webmvc, spring-webflux]
+  import: [org.springframework.web.bind.annotation]
+endpoints:
+  require_class: [RestController, Controller]
+  class_prefix: { annotation: RequestMapping, arg: [value, path] }
+  inherit: true
+  methods:
+    - { annotation: GetMapping, http: GET, arg: [value, path] }
+    - { annotation: PostMapping, http: POST, arg: [value, path] }
+    - { annotation: PutMapping, http: PUT, arg: [value, path] }
+    - { annotation: DeleteMapping, http: DELETE, arg: [value, path] }
+    - { annotation: PatchMapping, http: PATCH, arg: [value, path] }
+    - { annotation: RequestMapping, http_from_arg: method, arg: [value, path] }

@@ -1,0 +1,12 @@
+# Spring Data JPA entities and repositories (spec §7.3 spring-data).
+id: spring-data
+language: java
+detect:
+  dependency: [spring-boot-starter-data-jpa, spring-data-jpa]
+  import: [jakarta.persistence, javax.persistence, org.springframework.data]
+entities:
+  - { annotation: Entity, table: { annotation: Table, arg: name }, default: snake_case }
+tags:
+  - key: stereotype
+    value: repository
+    extends: [JpaRepository, CrudRepository, PagingAndSortingRepository, ListCrudRepository, ListPagingAndSortingRepository, Repository, JpaSpecificationExecutor]

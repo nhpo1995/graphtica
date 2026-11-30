@@ -1,0 +1,12 @@
+# Spring stereotypes and @Bean factory methods (spec §7.3 spring-core).
+id: spring-core
+language: java
+detect: { dependency: [spring-boot, spring-context, spring-boot-starter], import: [org.springframework] }
+tags:
+  - { annotation: Component, key: stereotype, value: component }
+  - { annotation: Service, key: stereotype, value: service }
+  - { annotation: Repository, key: stereotype, value: repository }
+  - { annotation: Controller, key: stereotype, value: controller }
+  - { annotation: RestController, key: stereotype, value: controller }
+  - { annotation: Configuration, key: stereotype, value: configuration }
+  - { annotation: Bean, key: bean, value: bean, on: method }

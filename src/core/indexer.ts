@@ -173,6 +173,7 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       toRemove.push(p);
     }
 
+    store.setMeta('root_name', path.basename(path.resolve(root)));
     let moduleGraphChanged = false;
     let frameworkRan = false;
     store.tx(() => {
@@ -328,7 +329,6 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
     });
 
     const anyChange = moduleGraphChanged || frameworkRan || stats.added + stats.changed + stats.removed > 0;
-    store.setMeta('root_name', path.basename(path.resolve(root)));
     if (anyChange) computeRanks(store);
     if (anyChange || !fs.existsSync(path.join(root, 'CODEMAP.md'))) writeCodemap(root, store);
     const rs = refStats(store);

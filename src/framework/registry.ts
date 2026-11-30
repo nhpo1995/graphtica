@@ -3,9 +3,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FrameworkPlugin } from '../core/types.js';
 import { pluginFromYaml } from './engine.js';
+import { springCoreServices } from './spring-core.js';
 
 /** Ordered built-ins: a string is a rule file in ./rules/, otherwise a TS plugin. Earlier emits are visible to later plugins. */
-const BUILTINS: (string | FrameworkPlugin)[] = [];
+const BUILTINS: (string | FrameworkPlugin)[] = [
+  springCoreServices,
+  'spring-core.yaml',
+  'spring-web.yaml',
+  'spring-data.yaml',
+];
 
 let override: FrameworkPlugin[] | null = null;
 let builtinCache: FrameworkPlugin[] | null = null;
