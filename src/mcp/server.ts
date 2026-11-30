@@ -14,6 +14,7 @@ import { status } from '../query/status.js';
 import { endpoint } from '../query/endpoint.js';
 import { serviceMap } from '../query/service-map.js';
 import { moduleOverview } from '../query/module-overview.js';
+import { impact } from '../query/impact.js';
 
 export interface McpOptions {
   /** Minimum time between incremental refreshes before a tool call (P3 replaces this with fs.watch). */
@@ -99,6 +100,11 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
     description: 'Overview of one module/service (module = path, name or service name) or a directory (path): key types, endpoints, entities, remote calls, Kafka channels.',
     inputSchema: { module: z.string().optional(), path: z.string().optional(), limit },
   }, (a) => withStore((_r, s) => moduleOverview(s, a)));
+
+  server.registerTool('impact', {
+    description: 'What breaks if this file/symbol changes: walks callers up to endpoints, Kafka listeners and main methods, across services, grouped by service. Run after editing.',
+    inputSchema: { file: z.string().optional().describe('path relative to the workspace root, or a unique suffix'), symbol: z.string().optional(), limit, offset },
+  }, (a) => withStore((_r, s) => impact(s, a)));
 
   server.registerTool('status', {
     description: 'Index health: file/symbol counts, share of resolved references, and whether CODEMAP.md is fresh or stale. Call once at session start.',

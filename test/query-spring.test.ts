@@ -6,6 +6,7 @@ import { endpoint } from '../src/query/endpoint.js';
 import { serviceMap } from '../src/query/service-map.js';
 import { moduleOverview } from '../src/query/module-overview.js';
 import { findSymbol } from '../src/query/find-symbol.js';
+import { impact } from '../src/query/impact.js';
 import { javaPlugin } from '../src/lang/java/index.js';
 import { copyFixture } from './helpers.js';
 
@@ -130,5 +131,51 @@ describe('find_symbol service filter', () => {
     const out = findSymbol(store, { query: 'Money', service: 'user-service' });
     expect(out).toContain('user-service/src/main/java/com/shop/common/Money.java');
     expect(out).not.toContain('order-service/');
+  });
+});
+
+describe('impact tool', () => {
+  it('file in user-service reaches endpoints in two services', () => {
+    const out = impact(store, { file: 'UserServiceImpl.java' });
+    const lines = out.split('\n');
+    expect(lines[0]).toBe('Impact of user-service/src/main/java/com/shop/user/UserServiceImpl.java (2 methods)');
+    inOrder(out, [
+      'user-service',
+      '  GET /users/{*}  com.shop.user.UserController#get(Long)  user-service/src/main/java/com/shop/user/UserController.java:', '(1 hop)',
+      'order-service',
+      '  POST /orders  com.shop.order.OrderController#create(OrderRequest)  order-service/', '(4 hops, via HTTP GET /users/{*})',
+    ]);
+    expect(out).toContain('DELETE /users/{*}  com.shop.user.UserController#delete(Long)');
+    expect(out).toContain('kafka consume order-created  com.shop.user.OrderEventsListener#on(OrderEvent)');
+    expect(out).not.toContain('inventory-service');
+  });
+
+  it('listener symbol: itself as entry, triggered by the producer', () => {
+    const out = impact(store, { symbol: 'com.shop.user.OrderEventsListener#on(OrderEvent)' });
+    inOrder(out, [
+      'kafka consume order-created  com.shop.user.OrderEventsListener#on(OrderEvent)', '(0 hops)',
+      'triggered by kafka order-created ← order-service com.shop.order.OrderServiceImpl#create(OrderRequest)',
+    ]);
+  });
+
+  it('unused method', () => {
+    expect(impact(store, { symbol: 'com.shop.order.OrderServiceImpl#charge(ChargeRequest)' }))
+      .toMatch(/^No endpoint, listener or main method reaches com\.shop\.order\.OrderServiceImpl#charge\(ChargeRequest\) \(checked \d+ callers\)\.$/);
+  });
+
+  it('unknown file / no args', () => {
+    expect(impact(store, { file: 'Nope.java' })).toBe('No indexed file matches "Nope.java".');
+    expect(impact(store, {})).toBe('Pass file or symbol.');
+  });
+});
+
+describe('impact main entry', () => {
+  it('main method counts as an entry', async () => {
+    const r = copyFixture('spring-monolith');
+    initRoot(r);
+    await indexWorkspace(r);
+    const s = openStore(dbPath(r));
+    expect(impact(s, { symbol: 'com.shop.ShopApplication#main(String[])' })).toContain('main  com.shop.ShopApplication#main(String[])  src/main/java/com/shop/ShopApplication.java:8  (0 hops)');
+    s.close();
   });
 });
