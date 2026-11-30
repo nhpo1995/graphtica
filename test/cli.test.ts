@@ -1,0 +1,60 @@
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { copyFixture, tmpDir } from './helpers.js';
+
+const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli', 'index.ts');
+const TSX = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', 'tsx', 'dist', 'loader.mjs')).href;
+
+function cli(args: string[], cwd: string) {
+  const r = spawnSync(process.execPath, ['--import', TSX, CLI, ...args], { cwd, encoding: 'utf8' });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+describe('cli', () => {
+  it('init + index + status from a subfolder', () => {
+    const root = copyFixture('java-basic');
+    expect(cli(['init'], root).code).toBe(0);
+    const idx = cli(['index'], root);
+    expect(idx.code).toBe(0);
+    expect(idx.out).toContain('added');
+    expect(fs.existsSync(path.join(root, 'CODEMAP.md'))).toBe(true);
+    const st = cli(['status'], path.join(root, 'app', 'src'));
+    expect(st.code).toBe(0);
+    expect(st.out).toContain('refs resolved:');
+    const map = cli(['map', '--stdout', '--budget', '300'], root);
+    expect(map.out).toContain('# CODEMAP');
+  });
+
+  it('fails with an init hint outside a workspace', () => {
+    const r = cli(['status'], tmpDir());
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('graphtica init');
+  });
+
+  it('init --gitignore appends .graphtica/ once in a git repo', () => {
+    const d = tmpDir();
+    fs.mkdirSync(path.join(d, '.git'));
+    fs.writeFileSync(path.join(d, '.gitignore'), 'target/\n');
+    cli(['init', '--gitignore'], d);
+    cli(['init', '--gitignore'], d);
+    const gi = fs.readFileSync(path.join(d, '.gitignore'), 'utf8');
+    expect(gi.match(/^\.graphtica\/$/gm)).toHaveLength(1);
+    expect(gi).toContain('target/');
+  });
+
+  it('update reindexes given files', () => {
+    const root = copyFixture('java-basic');
+    cli(['init'], root);
+    cli(['index'], root);
+    const p = path.join(root, 'app/src/main/java/com/acme/app/User.java');
+    fs.appendFileSync(p, '\n// tail\n');
+    const t = new Date(Date.now() + 5000);
+    fs.utimesSync(p, t, t);
+    const r = cli(['update', p], root);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('changed 1');
+  });
+});
