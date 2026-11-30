@@ -111,7 +111,8 @@ function recomputeOverrides(store: Store, changedFileIds: number[], extraTypeIds
 
 export function refStats(store: Store): { total: number; resolved: number } {
   const r = store.db.prepare(`SELECT COUNT(*) AS total,
-      SUM(CASE WHEN target_id IS NOT NULL OR receiver_type IS NOT NULL THEN 1 ELSE 0 END) AS resolved
+      SUM(CASE WHEN target_id IS NOT NULL
+        OR (receiver_type IS NOT NULL AND receiver_type NOT IN (SELECT fqn FROM symbols)) THEN 1 ELSE 0 END) AS resolved
     FROM refs WHERE id = site_id AND kind != 'overrides'`).get() as { total: number; resolved: number | null };
   return { total: r.total, resolved: r.resolved ?? 0 };
 }
@@ -122,16 +123,13 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
   const store = openStore(dbPath(root));
   try {
     const stats: IndexStats = { added: 0, changed: 0, removed: 0, unchanged: 0, parseErrors: 0, skippedLarge: 0, refsTotal: 0, refsResolved: 0, ms: 0 };
-    if (opts.full) store.tx(() => {
-      store.db.exec('DELETE FROM files; DELETE FROM module_deps; DELETE FROM modules;');
-    });
 
     const w = await walk(root, allExtensions());
     stats.skippedLarge = w.skippedLarge.length;
     const sources = w.files.filter((f) => languageFor(f.path) !== null);
     const only = opts.onlyPaths ? new Set(opts.onlyPaths.map((p) => p.replace(/\\/g, '/'))) : null;
 
-    const known = new Map(store.listFiles().map((f) => [f.path, f]));
+    const known = opts.full ? new Map<string, ReturnType<Store['listFiles']>[number]>() : new Map(store.listFiles().map((f) => [f.path, f]));
     const toAdd: WalkedFile[] = [];
     const toChange: { f: WalkedFile; buf: Buffer }[] = [];
     const toRemove: string[] = [];
@@ -175,6 +173,8 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
 
     let moduleGraphChanged = false;
     store.tx(() => {
+      // --full: wipe inside the same transaction so a failure keeps the previous index
+      if (opts.full) store.db.exec('DELETE FROM files; DELETE FROM module_deps; DELETE FROM modules;');
       const { mods, ids } = syncModules(store, root, w.files);
       const moduleIdOf = (p: string): number | null => {
         const m = moduleForFile(mods, p);
