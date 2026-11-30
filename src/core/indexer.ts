@@ -8,8 +8,12 @@ import { resolveSites } from './resolve.js';
 import { createSymbolIndex, TYPE_KINDS } from './symbol-index.js';
 import { allExtensions, allLanguages, languageFor } from '../lang/registry.js';
 import type { IndexedSymbol } from './types.js';
+import { GRAPHTICA_VERSION } from './version.js';
+import { computeRanks } from './rank.js';
+import { writeCodemap } from './codemap.js';
+import path from 'node:path';
 
-export const GRAPHTICA_VERSION = '0.1.0';
+export { GRAPHTICA_VERSION } from './version.js';
 
 export interface IndexStats {
   added: number; changed: number; removed: number; unchanged: number; parseErrors: number;
@@ -251,6 +255,10 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       store.setMeta('skipped_large', String(stats.skippedLarge));
     });
 
+    const anyChange = stats.added + stats.changed + stats.removed > 0;
+    store.setMeta('root_name', path.basename(path.resolve(root)));
+    if (anyChange) computeRanks(store);
+    if (anyChange || !fs.existsSync(path.join(root, 'CODEMAP.md'))) writeCodemap(root, store);
     const rs = refStats(store);
     stats.refsTotal = rs.total;
     stats.refsResolved = rs.resolved;
