@@ -47,7 +47,9 @@ export async function walk(root: string, extensions: string[]): Promise<WalkResu
       const abs = path.join(absDir, e.name);
       if (e.isDirectory()) {
         if (ALWAYS_SKIP.has(e.name)) continue;
-        const genChild = BUILD_DIRS[e.name];
+        // a `build`/`target` dir under a source root (src/...) is a Java package, not build output
+        const underSrc = relDir === 'src' || relDir.startsWith('src/') || relDir.includes('/src/') || relDir.endsWith('/src');
+        const genChild = underSrc ? undefined : BUILD_DIRS[e.name];
         // build dirs are almost always gitignored; their generated-sources child is indexed anyway
         if (genChild === undefined && !generated && isIgnored(local, rel, true)) continue;
         if (genChild !== undefined) {

@@ -47,7 +47,7 @@ export function symbolContext(store: Store, q: { symbol: string }): string {
 
   const isType = ['class', 'interface', 'enum', 'record', 'annotation'].includes(s.kind);
   if (isType) {
-    list('Extends / implements', store.db.prepare("SELECT target_id AS id FROM refs WHERE src_id = ? AND kind IN ('extends','implements') AND target_id IS NOT NULL").all(s.id) as { id: number }[]);
+    list('Extends / implements', store.db.prepare("SELECT target_id AS id, confidence FROM refs WHERE src_id = ? AND kind IN ('extends','implements') AND target_id IS NOT NULL").all(s.id) as { id: number; confidence: number }[]);
     list('Implemented by', store.db.prepare("SELECT src_id AS id FROM refs WHERE target_id = ? AND kind IN ('extends','implements') ORDER BY src_id").all(s.id) as { id: number }[]);
     list('Injected into', store.db.prepare("SELECT src_id AS id FROM refs WHERE target_id = ? AND kind = 'injects' ORDER BY src_id").all(s.id) as { id: number }[]);
     list('Members', store.db.prepare("SELECT id FROM symbols WHERE parent_id = ? AND kind IN ('method','constructor') ORDER BY rank DESC, line_start").all(s.id) as { id: number }[]);

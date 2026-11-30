@@ -7,7 +7,8 @@ const SCOPE_NODES = new Set([
   'block', 'lambda_expression', 'for_statement', 'enhanced_for_statement', 'catch_clause',
   'try_with_resources_statement', 'switch_block_statement_group', 'switch_rule',
 ]);
-const SKIP_IN_BODY = new Set(['class_declaration', 'interface_declaration', 'enum_declaration', 'record_declaration', 'line_comment', 'block_comment']);
+// class_body = anonymous class: its `this` and unqualified calls refer to the anonymous type, not the enclosing one
+const SKIP_IN_BODY = new Set(['class_declaration', 'interface_declaration', 'enum_declaration', 'record_declaration', 'class_body', 'line_comment', 'block_comment']);
 
 const baseType = (t: string | null): string | null => (t === null ? null : t.replace(/(\[\])+$/, ''));
 const isTypeLike = (t: string): boolean => /^[A-Z]/.test(lastSegment(t));
