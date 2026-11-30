@@ -323,6 +323,10 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
         store.setMeta('framework_fp', ffp);
         frameworkRan = true;
       }
+      // build files declare an OpenAPI generator but no generated sources exist yet (spec §7.3)
+      const genCount = store.db.prepare('SELECT COUNT(*) AS c FROM files WHERE module_id = ? AND generated = 1');
+      const openapiMissing = mods.filter((m) => m.openApiGenerator && (genCount.get(ids.get(m.path)!) as { c: number }).c === 0).map((m) => m.path || '(root)');
+      store.setMeta('openapi_missing', JSON.stringify(openapiMissing));
       store.setMeta('indexed_at', new Date().toISOString());
       store.setMeta('graphtica_version', GRAPHTICA_VERSION);
       store.setMeta('skipped_large', String(stats.skippedLarge));

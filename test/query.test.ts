@@ -10,7 +10,7 @@ import { callers, callees } from '../src/query/call-graph.js';
 import { search } from '../src/query/search.js';
 import { status } from '../src/query/status.js';
 import { javaPlugin } from '../src/lang/java/index.js';
-import { copyFixture } from './helpers.js';
+import { copyFixture, tmpDir, writeTree } from './helpers.js';
 
 let root: string;
 let store: Store;
@@ -81,5 +81,34 @@ describe('queries', () => {
     expect(status(root, store)).toContain('codemap: stale');
     fs.rmSync(p);
     expect(status(root, store)).toContain('codemap: missing');
+  });
+});
+
+describe('status (P2)', () => {
+  it('framework health on the micro fixture', async () => {
+    const r = copyFixture('spring-micro');
+    initRoot(r);
+    await indexWorkspace(r);
+    const s = openStore(dbPath(r));
+    const out = status(r, s);
+    s.close();
+    expect(out).toMatch(/^plugins: spring-core-services:4,/m);
+    expect(out).toContain('services: 4');
+    expect(out).toContain('endpoints: 5');
+    expect(out).toContain('remote calls linked: 3/4');
+    expect(out).toContain('channels: 3');
+  });
+
+  it('warns when openapi-generator is configured but nothing is generated', async () => {
+    const r = tmpDir();
+    writeTree(r, {
+      'api/pom.xml': '<project><groupId>g</groupId><artifactId>api</artifactId><build><plugins><plugin><artifactId>openapi-generator-maven-plugin</artifactId></plugin></plugins></build></project>',
+      'api/src/main/java/p/A.java': 'package p;\npublic class A {}\n',
+    });
+    initRoot(r);
+    await indexWorkspace(r);
+    const s = openStore(dbPath(r));
+    expect(status(r, s)).toMatch(/^warning: api uses openapi-generator but no generated sources are indexed — build the project to index them$/m);
+    s.close();
   });
 });

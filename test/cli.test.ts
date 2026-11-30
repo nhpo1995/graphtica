@@ -58,3 +58,13 @@ describe('cli', () => {
     expect(r.out).toContain('changed 1');
   });
 });
+
+describe('cli (P2)', () => {
+  it('index on the micro fixture writes service sections; --profile works', () => {
+    const root = copyFixture('spring-micro');
+    expect(cli(['init'], root).code).toBe(0);
+    expect(cli(['index'], root).code).toBe(0);
+    expect(fs.readFileSync(path.join(root, 'CODEMAP.md'), 'utf8')).toContain('## Services');
+    expect(cli(['index', '--profile', 'prod'], root).code).toBe(0);
+  });
+});

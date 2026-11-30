@@ -26,5 +26,12 @@ export function status(root: string, store: Store): string {
     `skipped large: ${store.getMeta('skipped_large') ?? '0'}`,
     `indexed at: ${store.getMeta('indexed_at') ?? 'never'}`,
     `codemap: ${codemapState(root, store)}`,
+    `plugins: ${store.getMeta('plugins_enabled') || 'none'}`,
+    `services: ${count(store, 'SELECT COUNT(*) AS c FROM modules WHERE service_name IS NOT NULL')}`,
+    `endpoints: ${count(store, 'SELECT COUNT(*) AS c FROM endpoints')}`,
+    `remote calls linked: ${count(store, 'SELECT COUNT(*) AS c FROM remote_calls WHERE endpoint_id IS NOT NULL')}/${count(store, 'SELECT COUNT(*) AS c FROM remote_calls')}`,
+    `channels: ${count(store, 'SELECT COUNT(*) AS c FROM channels')}`,
+    ...(JSON.parse(store.getMeta('openapi_missing') ?? '[]') as string[]).map(
+      (m) => `warning: ${m} uses openapi-generator but no generated sources are indexed — build the project to index them`),
   ].join('\n');
 }
