@@ -26,8 +26,8 @@ function count(store: ReturnType<typeof openStore>, table: string): number {
 describe('store', () => {
   it('opens empty in-memory store with schema version', () => {
     const s = openStore(':memory:');
-    expect(SCHEMA_VERSION).toBe(1);
-    expect(s.getMeta('schema_version')).toBe('1');
+    expect(SCHEMA_VERSION).toBe(2);
+    expect(s.getMeta('schema_version')).toBe('2');
     s.close();
   });
 
@@ -39,7 +39,7 @@ describe('store', () => {
     s.close();
     s = openStore(p);
     expect(count(s, 'files')).toBe(0);
-    expect(s.getMeta('schema_version')).toBe('1');
+    expect(s.getMeta('schema_version')).toBe('2');
     s.close();
   });
 

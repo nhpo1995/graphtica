@@ -10,6 +10,10 @@ export interface ModuleInfo {
   buildTool: 'maven' | 'gradle';
   parentPath: string | null;
   dependsOnPaths: string[];
+  /** sorted, distinct "group:artifact" (group "" when unknown), including deps inherited from ancestor modules */
+  externalDeps: string[];
+  /** build file mentions an OpenAPI generator plugin */
+  openApiGenerator: boolean;
 }
 
 const dirOf = (p: string): string => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
@@ -24,10 +28,13 @@ function read(root: string, rel: string): string {
   }
 }
 
-interface Raw { path: string; buildTool: 'maven' | 'gradle'; name: string; group: string | null; artifactDeps: { group: string | null; artifact: string }[]; projectDeps: string[] }
+interface Raw { path: string; buildTool: 'maven' | 'gradle'; name: string; group: string | null; artifactDeps: { group: string | null; artifact: string }[]; projectDeps: string[]; external: string[]; openApi: boolean }
+
+const OPENAPI = /openapi-generator|org\.openapi\.generator/;
 
 function parseMaven(root: string, rel: string, dir: string): Raw {
-  const xml = new XMLParser({ ignoreAttributes: true }).parse(read(root, rel)) as any;
+  const text = read(root, rel);
+  const xml = new XMLParser({ ignoreAttributes: true }).parse(text) as any;
   const project = xml?.project ?? {};
   const group = project.groupId ?? project.parent?.groupId ?? null;
   const ownGroup = group === null ? null : String(group);
@@ -37,7 +44,10 @@ function parseMaven(root: string, rel: string, dir: string): Raw {
       return { group: g === '${project.groupId}' || g === '${groupId}' ? ownGroup : g, artifact: String(d?.artifactId ?? '') };
     })
     .filter((d) => d.artifact !== '');
-  return { path: dir, buildTool: 'maven', name: String(project.artifactId ?? (path.basename(dir) || path.basename(root))), group: ownGroup, artifactDeps: deps, projectDeps: [] };
+  return {
+    path: dir, buildTool: 'maven', name: String(project.artifactId ?? (path.basename(dir) || path.basename(root))), group: ownGroup, artifactDeps: deps, projectDeps: [],
+    external: deps.map((d) => `${d.group ?? ''}:${d.artifact}`), openApi: OPENAPI.test(text),
+  };
 }
 
 function settingsOf(root: string, dir: string, settingsDirs: Set<string>): string | null {
@@ -77,14 +87,19 @@ export function discoverModules(root: string, files: WalkedFile[]): ModuleInfo[]
       const sd = settingsOf(root, dir, settingsDirs);
       const name = (sd === dir ? rootProjectName(root, dir, paths) : null) ?? (path.basename(dir) || path.basename(root));
       const projectDeps: string[] = [];
+      const external: string[] = [];
+      let openApi = false;
       for (const bf of ['build.gradle', 'build.gradle.kts']) {
         const rel = join(dir, bf);
         if (!paths.has(rel)) continue;
-        for (const m of read(root, rel).matchAll(/project\s*\(\s*(?:path\s*[:=]\s*)?['"](:[^'"]*)['"]/g)) {
+        const text = read(root, rel);
+        if (OPENAPI.test(text)) openApi = true;
+        for (const m of text.matchAll(/['"]([\w.-]+):([\w.-]+)(:[^'"]*)?['"]/g)) external.push(`${m[1]}:${m[2]}`);
+        for (const m of text.matchAll(/project\s*\(\s*(?:path\s*[:=]\s*)?['"](:[^'"]*)['"]/g)) {
           projectDeps.push(gradlePath(sd ?? dir, m[1]));
         }
       }
-      raws.set(dir, { path: dir, buildTool: 'gradle', name, group: null, artifactDeps: [], projectDeps });
+      raws.set(dir, { path: dir, buildTool: 'gradle', name, group: null, artifactDeps: [], projectDeps, external, openApi });
     }
   }
 
@@ -123,7 +138,18 @@ export function discoverModules(root: string, files: WalkedFile[]): ModuleInfo[]
       if (p !== null && p !== r.path) deps.add(p);
     }
     for (const p of r.projectDeps) if (raws.has(p) && p !== r.path) deps.add(p);
-    result.push({ name: r.name, path: r.path, buildTool: r.buildTool, parentPath: parent, dependsOnPaths: [...deps].sort() });
+    const external = new Set<string>(r.external);
+    for (let a = parent; a !== null;) {
+      const ar = raws.get(a)!;
+      for (const e of ar.external) external.add(e);
+      let up: string | null = ar.path === '' ? null : dirOf(ar.path);
+      a = null;
+      while (up !== null) {
+        if (raws.has(up)) { a = up; break; }
+        up = up === '' ? null : dirOf(up);
+      }
+    }
+    result.push({ name: r.name, path: r.path, buildTool: r.buildTool, parentPath: parent, dependsOnPaths: [...deps].sort(), externalDeps: [...external].sort(), openApiGenerator: r.openApi });
   }
   return result.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }

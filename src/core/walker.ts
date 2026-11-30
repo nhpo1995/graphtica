@@ -10,6 +10,8 @@ export interface WalkResult { files: WalkedFile[]; skippedLarge: string[] }
 const ALWAYS_SKIP = new Set(['.git', 'node_modules', '.gradle', '.graphtica', '.idea', '.vscode']);
 /** build output dirs: only the named child is descended into (generated sources) */
 const BUILD_DIRS: Record<string, string> = { target: 'generated-sources', build: 'generated' };
+/** Spring config files (basename) — collected regardless of extensions */
+export const CONFIG_FILE = /^application(-[\w.-]+)?\.(ya?ml|properties)$/;
 export const BUILD_FILES = new Set(['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts']);
 
 interface Matcher { base: string; ig: Ignore }
@@ -62,7 +64,7 @@ export async function walk(root: string, extensions: string[]): Promise<WalkResu
         await visit(abs, rel, local, generated);
       } else if (e.isFile()) {
         const ext = path.extname(e.name).toLowerCase();
-        if (!exts.has(ext) && !BUILD_FILES.has(e.name)) continue;
+        if (!exts.has(ext) && !BUILD_FILES.has(e.name) && !CONFIG_FILE.test(e.name)) continue;
         if (!generated && isIgnored(local, rel, false)) continue;
         let st;
         try {

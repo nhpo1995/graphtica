@@ -184,7 +184,7 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       for (const f of sources) if (known.has(f.path)) setMod.run(moduleIdOf(f.path), f.path);
 
       // module graph changes (pom/gradle edits) change type-resolution preferences everywhere
-      const moduleFp = mods.map((m) => `${m.path}|${m.name}|${m.dependsOnPaths.join(',')}`).join('\n');
+      const moduleFp = mods.map((m) => `${m.path}|${m.name}|${m.dependsOnPaths.join(',')}|${m.externalDeps.join(',')}|${m.openApiGenerator}`).join('\n');
       const prevModuleFp = store.getMeta('module_fp');
       const modulesChanged = prevModuleFp !== null && prevModuleFp !== moduleFp;
       store.setMeta('module_fp', moduleFp);
