@@ -1,3 +1,5 @@
+import type { DatabaseSync } from 'node:sqlite';
+
 export type SymbolKind = 'class' | 'interface' | 'enum' | 'record' | 'annotation' | 'method' | 'constructor' | 'field';
 export type RefKind = 'import' | 'extends' | 'implements' | 'overrides' | 'call' | 'uses_type' | 'injects';
 export type CommentKind = 'line' | 'block' | 'doc' | 'commented_code' | 'todo';
@@ -144,4 +146,53 @@ export interface LanguagePlugin {
   init(): Promise<void>;
   extract(relPath: string, source: string): Extracted;
   createResolver(index: SymbolIndex): Resolver;
+}
+
+// ── Framework layer (spec §6.1) ──────────────────────────────────────────────
+
+/** Per-module configuration view (implemented by src/framework/config.ts). */
+export interface ModuleConfig {
+  /** primary value (base file, or the forced profile), placeholders resolved; null if absent */
+  get(key: string): string | null;
+  /** distinct values: primary first, then each profile's value */
+  variants(key: string): string[];
+  /** resolve every ${a.b:default}; one string per variant (primary first, max 8); unresolvable → '{*}' */
+  resolve(text: string): string[];
+  /** keys under a prefix (primary + profiles, distinct, sorted) */
+  keys(prefix: string): string[];
+}
+
+export interface FrameworkModule {
+  id: number; path: string; name: string; externalDeps: string[];
+  serviceName: string | null; contextPath: string | null; port: number | null;
+}
+
+/** dependency: artifactId or group:artifact; import: package prefix; config: key prefix. Empty → always enabled. */
+export interface FrameworkDetect { dependency?: string[]; import?: string[]; config?: string[] }
+
+export interface RemoteCallVariant { targetService: string | null; path: string | null }
+
+export interface Emit {
+  service(e: { moduleId: number; name: string; port: number | null; contextPath: string | null }): void;
+  /** httpMethod upper-case or 'ANY'; path is the full path (context path already included) */
+  endpoint(e: { symbolId: number; moduleId: number; httpMethod: string; path: string }): void;
+  remoteCall(e: { symbolId: number; moduleId: number; client: string; httpMethod: string; line: number; variants: RemoteCallVariant[]; confidence?: number }): void;
+  channel(e: { symbolId: number; moduleId: number; broker: string; direction: 'produce' | 'consume'; name: string; line: number }): void;
+  entity(e: { symbolId: number; tableName: string }): void;
+  tag(e: { symbolId: number; key: string; value: string }): void;
+}
+
+export interface EnrichContext {
+  /** read-only by convention; write through `emit` */
+  db: DatabaseSync;
+  module: FrameworkModule;
+  config: ModuleConfig;
+  emit: Emit;
+}
+
+export interface FrameworkPlugin {
+  id: string;
+  language: string;
+  detect: FrameworkDetect;
+  enrich(ctx: EnrichContext): void;
 }

@@ -4,13 +4,11 @@ import { parseAllDocuments } from 'yaml';
 import { CONFIG_FILE } from '../core/walker.js';
 import { ANY_SEGMENT } from '../core/paths.js';
 
+import type { ModuleConfig } from '../core/types.js';
+
+export type { ModuleConfig };
+
 /** Spring `application*.{yml,yaml,properties}` reader (spec §7.3). No config server, no env vars. */
-export interface ModuleConfig {
-  get(key: string): string | null;
-  variants(key: string): string[];
-  resolve(text: string): string[];
-  keys(prefix: string): string[];
-}
 
 export interface ConfigOptions { profile?: string }
 

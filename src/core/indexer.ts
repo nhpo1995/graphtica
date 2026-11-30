@@ -12,6 +12,8 @@ import { GRAPHTICA_VERSION } from './version.js';
 import { computeRanks } from './rank.js';
 import { writeCodemap } from './codemap.js';
 import path from 'node:path';
+import { CONFIG_FILE } from './walker.js';
+import { frameworkFingerprint, runFrameworks } from './framework.js';
 
 export { GRAPHTICA_VERSION } from './version.js';
 
@@ -20,7 +22,7 @@ export interface IndexStats {
   skippedLarge: number; refsTotal: number; refsResolved: number; ms: number;
 }
 
-export interface IndexOptions { onlyPaths?: string[]; full?: boolean }
+export interface IndexOptions { onlyPaths?: string[]; full?: boolean; profile?: string }
 
 const sha1 = (buf: Buffer): string => crypto.createHash('sha1').update(buf).digest('hex');
 const lastSegment = (t: string): string => t.slice(t.lastIndexOf('.') + 1);
@@ -172,6 +174,7 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
     }
 
     let moduleGraphChanged = false;
+    let frameworkRan = false;
     store.tx(() => {
       // --full: wipe inside the same transaction so a failure keeps the previous index
       if (opts.full) store.db.exec('DELETE FROM files; DELETE FROM module_deps; DELETE FROM modules;');
@@ -311,12 +314,20 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
         if (sites.size) resolveSites(store, [...sites]);
         recomputeOverrides(store, changedFileIds, [...subtypeIds]);
       }
+      // framework layer: recomputed fully whenever sources, modules, config, user rules or profile changed
+      const configWalked = w.files.filter((f) => CONFIG_FILE.test(f.path.slice(f.path.lastIndexOf('/') + 1)));
+      const ffp = frameworkFingerprint(root, configWalked, opts.profile);
+      if (modulesChanged || stats.added + stats.changed + stats.removed > 0 || store.getMeta('framework_fp') !== ffp) {
+        runFrameworks(store, root, configWalked.map((f) => f.path), { profile: opts.profile, modules: mods });
+        store.setMeta('framework_fp', ffp);
+        frameworkRan = true;
+      }
       store.setMeta('indexed_at', new Date().toISOString());
       store.setMeta('graphtica_version', GRAPHTICA_VERSION);
       store.setMeta('skipped_large', String(stats.skippedLarge));
     });
 
-    const anyChange = moduleGraphChanged || stats.added + stats.changed + stats.removed > 0;
+    const anyChange = moduleGraphChanged || frameworkRan || stats.added + stats.changed + stats.removed > 0;
     store.setMeta('root_name', path.basename(path.resolve(root)));
     if (anyChange) computeRanks(store);
     if (anyChange || !fs.existsSync(path.join(root, 'CODEMAP.md'))) writeCodemap(root, store);

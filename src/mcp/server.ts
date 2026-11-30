@@ -15,6 +15,8 @@ import { status } from '../query/status.js';
 export interface McpOptions {
   /** Minimum time between incremental refreshes before a tool call (P3 replaces this with fs.watch). */
   minRefreshIntervalMs?: number;
+  /** Spring profile whose config values are primary */
+  profile?: string;
 }
 
 const KINDS = ['class', 'interface', 'enum', 'record', 'annotation', 'method', 'constructor', 'field'] as const;
@@ -36,7 +38,7 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
       if (now - (lastRefresh.get(root) ?? 0) > interval) {
         lastRefresh.set(root, now);
         try {
-          await indexWorkspace(root);
+          await indexWorkspace(root, { profile: opts.profile });
         } catch (e) {
           // a failed refresh must not block answering from the existing index
           process.stderr.write(`graphtica: refresh failed: ${(e as Error).message}\n`);
@@ -88,7 +90,7 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
   return server;
 }
 
-export async function runMcpStdio(startDir: string): Promise<void> {
-  const server = createMcpServer(startDir);
+export async function runMcpStdio(startDir: string, opts: McpOptions = {}): Promise<void> {
+  const server = createMcpServer(startDir, opts);
   await server.connect(new StdioServerTransport());
 }
