@@ -1,0 +1,14 @@
+# Spring 6 HTTP interface clients (spec §7.3 spring-http-interface). Target service comes from the URL host only.
+id: spring-http-interface
+language: java
+detect: { import: [org.springframework.web.service.annotation] }
+remote_interfaces:
+  - client: http_interface
+    class: { annotation: HttpExchange, url_arg: [url, value] }
+    methods:
+      - { annotation: GetExchange, http: GET, arg: [value, url] }
+      - { annotation: PostExchange, http: POST, arg: [value, url] }
+      - { annotation: PutExchange, http: PUT, arg: [value, url] }
+      - { annotation: DeleteExchange, http: DELETE, arg: [value, url] }
+      - { annotation: PatchExchange, http: PATCH, arg: [value, url] }
+      - { annotation: HttpExchange, http_from_arg: method, arg: [value, url] }

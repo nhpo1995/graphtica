@@ -11,6 +11,9 @@ const BUILTINS: (string | FrameworkPlugin)[] = [
   'spring-core.yaml',
   'spring-web.yaml',
   'spring-data.yaml',
+  'openfeign.yaml',
+  'spring-http-interface.yaml',
+  'spring-kafka.yaml',
 ];
 
 let override: FrameworkPlugin[] | null = null;
