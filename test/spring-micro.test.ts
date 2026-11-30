@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { indexWorkspace } from '../src/core/indexer.js';
 import { initRoot, dbPath } from '../src/core/root.js';
 import { openStore } from '../src/core/store/store.js';
 import { javaPlugin } from '../src/lang/java/index.js';
-import { copyFixture, tmpDir, writeTree } from './helpers.js';
+import { copyFixture, dumpConcepts, tmpDir, writeTree } from './helpers.js';
 
 let root: string;
 const query = (r: string, sql: string): any[] => {
@@ -90,5 +92,49 @@ describe('spring microservices', () => {
     expect(query(r, 'SELECT s.fqn, c.name FROM channels c JOIN symbols s ON s.id = c.symbol_id ORDER BY c.name')).toEqual([
       { fqn: 'c.L#on(String)', name: 't1' }, { fqn: 'c.K', name: 't2' }, { fqn: 'c.K', name: 't3' },
     ]);
+  });
+});
+
+describe('cross-service links (golden)', () => {
+  const dumpLinks = (r: string): string[] => query(r, `SELECT s.fqn, rc.client, rc.http_method, rc.path_norm, m.service_name AS svc, es.fqn AS ep, rc.confidence
+      FROM remote_calls rc JOIN symbols s ON s.id = rc.symbol_id LEFT JOIN endpoints e ON e.id = rc.endpoint_id
+      LEFT JOIN symbols es ON es.id = e.symbol_id LEFT JOIN modules m ON m.id = e.module_id`)
+    .map((x) => `${x.fqn} ${x.client} ${x.http_method} ${x.path_norm} -> ${x.ep ? `${x.svc} ${x.ep} ${x.confidence}` : '(none)'}`).sort();
+
+  it('links', () => {
+    expect(dumpLinks(root)).toEqual([
+      'com.shop.inventory.InventoryHttp#get(Long) http_interface GET /users/{*} -> user-service com.shop.user.UserController#get(Long) 1',
+      'com.shop.order.OrderServiceImpl#charge(ChargeRequest) rest_template POST /v1/charges -> (none)',
+      'com.shop.order.OrderServiceImpl#create(OrderRequest) rest_template GET /inventory/api/stock/{*} -> inventory-service com.shop.inventory.StockController#get(String) 1',
+      'com.shop.order.UserClient#get(Long) feign GET /users/{*} -> user-service com.shop.user.UserController#get(Long) 1',
+    ]);
+  });
+
+  it('kafka channel join', () => {
+    expect(q(`SELECT pm.service_name AS ps, ps.fqn AS producer, cm.service_name AS cs, cs.fqn AS consumer FROM channels p
+        JOIN channels c ON c.broker = p.broker AND c.name = p.name AND c.direction = 'consume' AND p.direction = 'produce'
+        JOIN symbols ps ON ps.id = p.symbol_id JOIN symbols cs ON cs.id = c.symbol_id
+        JOIN modules pm ON pm.id = p.module_id JOIN modules cm ON cm.id = c.module_id WHERE p.name = 'order-created'`)).toEqual([
+      { ps: 'order-service', producer: 'com.shop.order.OrderServiceImpl#create(OrderRequest)', cs: 'user-service', consumer: 'com.shop.user.OrderEventsListener#on(OrderEvent)' },
+    ]);
+  });
+
+  it('incremental equals full: controller removed, then restored', async () => {
+    const ctl = 'user-service/src/main/java/com/shop/user/UserController.java';
+    const inc = copyFixture('spring-micro');
+    initRoot(inc);
+    await indexWorkspace(inc);
+    const saved = fs.readFileSync(path.join(inc, ctl), 'utf8');
+    fs.rmSync(path.join(inc, ctl));
+    await indexWorkspace(inc);
+    const full = copyFixture('spring-micro');
+    fs.rmSync(path.join(full, ctl));
+    initRoot(full);
+    await indexWorkspace(full, { full: true });
+    expect(await dumpConcepts(inc)).toEqual(await dumpConcepts(full));
+    expect(dumpLinks(inc).find((l) => l.startsWith('com.shop.order.UserClient'))).toContain('(none)');
+    fs.writeFileSync(path.join(inc, ctl), saved);
+    await indexWorkspace(inc);
+    expect(dumpLinks(inc).find((l) => l.startsWith('com.shop.order.UserClient'))).toContain('UserController#get(Long) 1');
   });
 });
