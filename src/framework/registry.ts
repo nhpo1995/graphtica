@@ -4,6 +4,9 @@ import { fileURLToPath } from 'node:url';
 import type { FrameworkPlugin } from '../core/types.js';
 import { pluginFromYaml } from './engine.js';
 import { springCoreServices } from './spring-core.js';
+import { springHttpClients } from './http-clients.js';
+import { springKafkaProducer } from './kafka-producer.js';
+import { springCloudGateway } from './gateway.js';
 
 /** Ordered built-ins: a string is a rule file in ./rules/, otherwise a TS plugin. Earlier emits are visible to later plugins. */
 const BUILTINS: (string | FrameworkPlugin)[] = [
@@ -14,6 +17,9 @@ const BUILTINS: (string | FrameworkPlugin)[] = [
   'openfeign.yaml',
   'spring-http-interface.yaml',
   'spring-kafka.yaml',
+  springHttpClients,
+  springKafkaProducer,
+  springCloudGateway,
 ];
 
 let override: FrameworkPlugin[] | null = null;
