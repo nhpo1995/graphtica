@@ -124,3 +124,14 @@ describe('WorkspaceSnapshot', () => {
     await expectMatchesWalk(root, snap);
   });
 });
+
+describe('WorkspaceSnapshot on case-insensitive file systems', () => {
+  it.runIf(process.platform === 'win32' || process.platform === 'darwin')('a case-only rename keeps one entry with the new name (Review Focus 3)', async () => {
+    const root = workspace();
+    const snap = await WorkspaceSnapshot.create(root, fileRules());
+    fs.renameSync(path.join(root, 'svc/src/main/java/a/A.java'), path.join(root, 'svc/src/main/java/a/a.java'));
+    await snap.applyPaths(['svc/src/main/java/a/A.java', 'svc/src/main/java/a/a.java']);
+    await expectMatchesWalk(root, snap);
+    expect(snap.result().files.filter((f) => f.path.toLowerCase() === 'svc/src/main/java/a/a.java').map((f) => f.path)).toEqual(['svc/src/main/java/a/a.java']);
+  });
+});

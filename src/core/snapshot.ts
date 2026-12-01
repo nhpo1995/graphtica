@@ -72,6 +72,8 @@ export class WorkspaceSnapshot {
       this.large.delete(p);
       if (!st.isFile() || this.inSkippedWorktree(p)) continue;
       const dir = dirOf(p);
+      // case-insensitive file systems stat `A.java` after a rename to `a.java`: keep only the name on disk
+      if (!(await this.exactName(dir, name))) continue;
       const state = await startState(this.root, dir, this.rules);
       if (state === null) continue;
       const matchers = await withGitignore(state.abs, state.rel, state.matchers);
@@ -92,6 +94,14 @@ export class WorkspaceSnapshot {
       skippedWorktrees: [...this.worktrees].sort(byCodeUnit),
       bareConflicts: [...this.bare],
     };
+  }
+
+  private async exactName(dir: string, name: string): Promise<boolean> {
+    try {
+      return (await fs.readdir(path.join(this.root, dir))).includes(name);
+    } catch {
+      return false;
+    }
   }
 
   private inSkippedWorktree(p: string): boolean {
