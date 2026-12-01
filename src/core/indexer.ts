@@ -6,13 +6,13 @@ import { discoverModules, moduleForFile } from './modules.js';
 import { openStore, type Store } from './store/store.js';
 import { resolveSites } from './resolve.js';
 import { createSymbolIndex, TYPE_KINDS } from './symbol-index.js';
-import { allExtensions, allLanguages, languageFor } from '../lang/registry.js';
+import { allLanguages, languageFor } from '../lang/registry.js';
 import type { IndexedSymbol } from './types.js';
 import { GRAPHTICA_VERSION } from './version.js';
 import { computeRanks } from './rank.js';
 import { writeCodemap } from './codemap.js';
 import path from 'node:path';
-import { CONFIG_FILE } from './walker.js';
+import { fileRules, isConfigFile } from './file-rules.js';
 import { frameworkFingerprint, runFrameworks } from './framework.js';
 
 export { GRAPHTICA_VERSION } from './version.js';
@@ -126,7 +126,8 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
   try {
     const stats: IndexStats = { added: 0, changed: 0, removed: 0, unchanged: 0, parseErrors: 0, skippedLarge: 0, refsTotal: 0, refsResolved: 0, ms: 0 };
 
-    const w = await walk(root, allExtensions());
+    const rules = fileRules();
+    const w = await walk(root, rules);
     stats.skippedLarge = w.skippedLarge.length;
     const sources = w.files.filter((f) => languageFor(f.path) !== null);
     const only = opts.onlyPaths ? new Set(opts.onlyPaths.map((p) => p.replace(/\\/g, '/'))) : null;
@@ -316,7 +317,7 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
         recomputeOverrides(store, changedFileIds, [...subtypeIds]);
       }
       // framework layer: recomputed fully whenever sources, modules, config, user rules or profile changed
-      const configWalked = w.files.filter((f) => CONFIG_FILE.test(f.path.slice(f.path.lastIndexOf('/') + 1)));
+      const configWalked = w.files.filter((f) => isConfigFile(rules, f.path.slice(f.path.lastIndexOf('/') + 1)));
       const ffp = frameworkFingerprint(root, configWalked, opts.profile);
       if (modulesChanged || stats.added + stats.changed + stats.removed > 0 || store.getMeta('framework_fp') !== ffp) {
         runFrameworks(store, root, configWalked.map((f) => f.path), { profile: opts.profile, modules: mods });

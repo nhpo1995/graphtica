@@ -5,6 +5,7 @@ import { indexWorkspace } from '../src/core/indexer.js';
 import { initRoot, dbPath } from '../src/core/root.js';
 import { openStore } from '../src/core/store/store.js';
 import { walk } from '../src/core/walker.js';
+import { fileRules } from '../src/core/file-rules.js';
 import { discoverModules } from '../src/core/modules.js';
 import { javaPlugin } from '../src/lang/java/index.js';
 import { tmpDir, writeTree } from './helpers.js';
@@ -175,7 +176,7 @@ describe('I4: generated sources under a gitignored build dir', () => {
       'svc/target/classes/D.java': 'class D {}',
       'svc/build/generated/F.java': 'class F {}',
     });
-    const r = await walk(root, ['.java']);
+    const r = await walk(root, fileRules());
     expect(r.files.map((f) => f.path)).toEqual(['svc/build/generated/F.java', 'svc/src/A.java', 'svc/target/generated-sources/openapi/E.java']);
   });
 });
@@ -188,7 +189,7 @@ describe('I7: maven dependency matching uses groupId:artifactId', () => {
       'repo-b/common/pom.xml': POM('common', [], 'com.b'),
       'repo-a/app/pom.xml': POM('app', ['common'], 'com.a'),
     });
-    const w = await walk(root, ['.java']);
+    const w = await walk(root, fileRules());
     const app = discoverModules(root, w.files).find((m) => m.path === 'repo-a/app')!;
     expect(app.dependsOnPaths).toEqual(['repo-a/common']);
   });

@@ -7,6 +7,7 @@ import { springCoreServices } from './spring-core.js';
 import { springHttpClients } from './http-clients.js';
 import { springKafkaProducer } from './kafka-producer.js';
 import { springCloudGateway } from './gateway.js';
+import { SPRING_CONFIG_FILE } from './config.js';
 
 /** Ordered built-ins: a string is a rule file in ./rules/, otherwise a TS plugin. Earlier emits are visible to later plugins. */
 const BUILTINS: (string | FrameworkPlugin)[] = [
@@ -65,4 +66,9 @@ function userRules(root: string): FrameworkPlugin[] {
 export function frameworkPlugins(root?: string): FrameworkPlugin[] {
   if (override) return override;
   return [...builtins(), ...(root ? userRules(root) : [])];
+}
+
+/** Config file basenames the framework layer reads; the walker and watcher collect them (P3 spec §5.10). */
+export function frameworkConfigFiles(): RegExp[] {
+  return [SPRING_CONFIG_FILE];
 }

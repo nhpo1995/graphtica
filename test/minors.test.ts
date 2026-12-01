@@ -4,6 +4,7 @@ import { indexWorkspace, refStats } from '../src/core/indexer.js';
 import { initRoot, dbPath } from '../src/core/root.js';
 import { openStore, Store } from '../src/core/store/store.js';
 import { walk } from '../src/core/walker.js';
+import { fileRules } from '../src/core/file-rules.js';
 import { findSymbol } from '../src/query/find-symbol.js';
 import { symbolContext } from '../src/query/symbol-context.js';
 import { installWarningFilter } from '../src/cli/warnings.js';
@@ -35,7 +36,7 @@ describe('M1: build/target as Java package names', () => {
       'svc/target/classes/D.java': 'class D {}',
       'svc/build/out/E.java': 'class E {}',
     });
-    const r = await walk(root, ['.java']);
+    const r = await walk(root, fileRules());
     expect(r.files.map((f) => f.path)).toEqual([
       'svc/pom.xml',
       'svc/src/main/java/com/acme/build/Tool.java',

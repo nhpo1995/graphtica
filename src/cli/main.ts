@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { Command } from 'commander';
-import { dbPath, initRoot, NoRootError, requireRoot, GRAPHTICA_DIR } from '../core/root.js';
+import { dbPath, initRoot, NoRootError, requireRoot, GRAPHTICA_DIR, WorktreeError } from '../core/root.js';
 import { indexWorkspace, type IndexStats } from '../core/indexer.js';
 import { openStore } from '../core/store/store.js';
 import { renderCodemap, writeCodemap, DEFAULT_BUDGET_TOKENS } from '../core/codemap.js';
@@ -99,7 +99,7 @@ program.command('mcp').argument('[dir]', 'any folder inside the workspace', '.')
   });
 
 program.parseAsync(process.argv).catch((e: unknown) => {
-  if (e instanceof NoRootError) {
+  if (e instanceof NoRootError || e instanceof WorktreeError) {
     process.stderr.write(`${e.message}\n`);
     process.exit(1);
   }

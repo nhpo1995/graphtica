@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore, type Store } from '../src/core/store/store.js';
 import { walk } from '../src/core/walker.js';
+import { fileRules } from '../src/core/file-rules.js';
 import { discoverModules, moduleForFile } from '../src/core/modules.js';
 import { resolveSites } from '../src/core/resolve.js';
 import { javaPlugin } from '../src/lang/java/index.js';
@@ -14,7 +15,7 @@ const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 
 /** Test-local loader: extract every file and insert it; the real pipeline is Task 9. */
 async function load(root: string): Promise<Store> {
   const store = openStore(':memory:');
-  const w = await walk(root, ['.java']);
+  const w = await walk(root, fileRules());
   const mods = discoverModules(root, w.files);
   const ids = new Map<string, number>();
   for (const m of mods) ids.set(m.path, store.upsertModule({ name: m.name, path: m.path, buildTool: m.buildTool, parentPath: m.parentPath }));

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { discoverModules, moduleForFile } from '../src/core/modules.js';
 import { walk } from '../src/core/walker.js';
+import { fileRules } from '../src/core/file-rules.js';
 import { tmpDir, writeTree } from './helpers.js';
 
 const pom = (artifactId: string, extra = '') =>
@@ -9,7 +10,7 @@ const pom = (artifactId: string, extra = '') =>
 async function modulesOf(files: Record<string, string>) {
   const root = tmpDir();
   writeTree(root, files);
-  const w = await walk(root, ['.java']);
+  const w = await walk(root, fileRules());
   return discoverModules(root, w.files);
 }
 

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { walk } from '../src/core/walker.js';
+import { fileRules } from '../src/core/file-rules.js';
 import { tmpDir, writeTree } from './helpers.js';
 
 describe('walker', () => {
@@ -19,7 +20,7 @@ describe('walker', () => {
       'svc/README.md': '# readme',
       'svc/src/Big.java': Buffer.alloc(3 * 1024 * 1024, 'a'),
     });
-    const r = await walk(root, ['.java']);
+    const r = await walk(root, fileRules());
     expect(r.files.map((f) => f.path)).toEqual([
       'svc/pom.xml',
       'svc/src/A.java',
@@ -34,7 +35,7 @@ describe('walker', () => {
   it('collects gradle build files regardless of extensions', async () => {
     const root = tmpDir();
     writeTree(root, { 'settings.gradle': '', 'a/build.gradle.kts': '', 'a/src/X.kt': '' });
-    const r = await walk(root, ['.java']);
+    const r = await walk(root, fileRules());
     expect(r.files.map((f) => f.path)).toEqual(['a/build.gradle.kts', 'settings.gradle']);
   });
 });
@@ -49,7 +50,7 @@ describe('walker config files (P2)', () => {
       'svc/src/main/resources/bootstrap.yml': 'b: 1',
       'svc/src/main/java/A.java': 'class A {}',
     });
-    const r = await walk(root, ['.java']);
+    const r = await walk(root, fileRules());
     expect(r.files.map((f) => f.path)).toEqual([
       'svc/src/main/java/A.java',
       'svc/src/main/resources/application-dev.properties',

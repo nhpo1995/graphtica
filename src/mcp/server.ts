@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { dbPath, findRoot, NoRootError } from '../core/root.js';
+import { dbPath, NoRootError, resolveRoot, WorktreeError } from '../core/root.js';
 import { openStore, type Store } from '../core/store/store.js';
 import { indexWorkspace } from '../core/indexer.js';
 import { GRAPHTICA_VERSION } from '../core/version.js';
@@ -31,10 +31,16 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
   const server = new McpServer({ name: 'graphtica', version: GRAPHTICA_VERSION });
 
   const withStore = async (fn: (root: string, store: Store) => string) => {
-    const root = findRoot(startDir);
-    let msg: string;
+    let root: string | null = null;
+    let msg = '';
+    try {
+      root = resolveRoot(startDir);
+    } catch (e) {
+      if (!(e instanceof NoRootError || e instanceof WorktreeError)) throw e;
+      msg = e.message;
+    }
     if (root === null) {
-      msg = new NoRootError(startDir).message;
+      // msg holds the NoRootError / WorktreeError hint
     } else if (!fs.existsSync(dbPath(root))) {
       msg = `No index yet. Run \`graphtica index\` in ${root}.`;
     } else {
