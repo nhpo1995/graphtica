@@ -9,6 +9,10 @@ import { renderCodemap, writeCodemap, DEFAULT_BUDGET_TOKENS } from '../core/code
 import { status } from '../query/status.js';
 import { refreshDerived } from '../core/derived.js';
 import { runMcpStdio } from '../mcp/server.js';
+import { walk } from '../core/walker.js';
+import { fileRules } from '../core/file-rules.js';
+import { diffAgainstIndex } from '../core/pending.js';
+import type { Freshness } from '../core/freshness/config.js';
 import { GRAPHTICA_VERSION } from '../core/version.js';
 
 const fmt = (s: IndexStats): string =>
@@ -83,12 +87,15 @@ program.command('map').argument('[dir]', 'any folder inside the workspace', '.')
   });
 
 program.command('status').argument('[dir]', 'any folder inside the workspace', '.')
-  .action((dir: string) => {
+  .action(async (dir: string) => {
     const root = requireRoot(dir);
+    const w = await walk(root, fileRules());
     const store = openStore(dbPath(root));
     try {
       refreshDerived(root, store);
-      console.log(status(root, store));
+      const pendingByRepo = new Map<string, number>();
+      for (const c of diffAgainstIndex(root, store, w)) pendingByRepo.set(c.repo, (pendingByRepo.get(c.repo) ?? 0) + 1);
+      console.log(status(root, store, { pendingByRepo, repos: w.repos }));
     } finally {
       store.close();
     }
@@ -97,8 +104,13 @@ program.command('status').argument('[dir]', 'any folder inside the workspace', '
 program.command('mcp').argument('[dir]', 'any folder inside the workspace', '.')
   .description('run the MCP server over stdio')
   .option('--profile <name>', 'Spring profile whose config values are primary')
-  .action(async (dir: string, o: { profile?: string }) => {
-    await runMcpStdio(path.resolve(dir), { profile: o.profile });
+  .option('--freshness <mode>', 'auto (update before each tool call) or manual (warn only); default from .graphtica/config.json, else auto')
+  .option('--no-watch', 'no file watchers: check the whole workspace before every tool call')
+  .action(async (dir: string, o: { profile?: string; freshness?: string; watch: boolean }) => {
+    if (o.freshness !== undefined && o.freshness !== 'auto' && o.freshness !== 'manual') {
+      throw new Error(`--freshness must be auto or manual, got ${o.freshness}`);
+    }
+    await runMcpStdio(path.resolve(dir), { profile: o.profile, freshness: o.freshness as Freshness | undefined, watch: o.watch });
   });
 
 program.parseAsync(process.argv).catch((e: unknown) => {

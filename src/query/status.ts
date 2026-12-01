@@ -3,6 +3,8 @@ import path from 'node:path';
 import type { Store } from '../core/store/store.js';
 import { codemapFingerprint, fingerprint } from '../core/codemap.js';
 import { refStats } from '../core/indexer.js';
+import { readBranch } from '../core/git.js';
+import type { RepoInfo } from '../core/walker.js';
 
 const count = (store: Store, sql: string): number => (store.db.prepare(sql).get() as { c: number }).c;
 
@@ -13,7 +15,45 @@ export function codemapState(root: string, store: Store): 'fresh' | 'stale' | 'm
   return fp === fingerprint(store) ? 'fresh' : 'stale';
 }
 
-export function status(root: string, store: Store): string {
+export interface StatusExtra {
+  /** MCP only: 'freshness: auto   watch: ok' */
+  header?: string;
+  /** files that differ from the index, per repo path ('' = root) */
+  pendingByRepo?: Map<string, number>;
+  /** git checkouts under the root; when given, a repos table is printed (P3 spec §5.9) */
+  repos?: RepoInfo[];
+}
+
+function readJson<T>(store: Store, key: string, fallback: T): T {
+  try {
+    const v = store.getMeta(key);
+    return v === null ? fallback : (JSON.parse(v) as T);
+  } catch {
+    return fallback;
+  }
+}
+
+function reposTable(store: Store, repos: RepoInfo[], pending: Map<string, number>): string[] {
+  const atIndex = readJson<Record<string, string | null>>(store, 'branches_at_index', {});
+  const rows = [...repos]
+    .filter((r) => r.path !== '')
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    .map((r) => ({ path: r.path, name: r.path, branch: readBranch(r.gitDir) ?? '-' }));
+  const rootRepo = repos.find((r) => r.path === '');
+  rows.push({ path: '', name: '(root)', branch: rootRepo ? readBranch(rootRepo.gitDir) ?? '-' : '-' });
+  const w1 = Math.max(...rows.map((r) => r.name.length));
+  const w2 = Math.max(...rows.map((r) => r.branch.length));
+  const lines = rows.map((r) => {
+    const n = pending.get(r.path) ?? 0;
+    const was = atIndex[r.path];
+    const moved = was && r.branch !== '-' && was !== r.branch ? ` (indexed on ${was})` : '';
+    const state = n > 0 ? `${n} files changed since last index` : 'up to date';
+    return `  ${r.name.padEnd(w1)}   ${r.branch.padEnd(w2)}   ${state}${moved}`;
+  });
+  return ['repos:', ...lines];
+}
+
+export function status(root: string, store: Store, extra: StatusExtra = {}): string {
   const r = refStats(store);
   const pct = r.total === 0 ? 100 : Math.round((r.resolved / r.total) * 1000) / 10;
   return [
@@ -33,5 +73,9 @@ export function status(root: string, store: Store): string {
     `channels: ${count(store, 'SELECT COUNT(*) AS c FROM channels')}`,
     ...(JSON.parse(store.getMeta('openapi_missing') ?? '[]') as string[]).map(
       (m) => `warning: ${m} uses openapi-generator but no generated sources are indexed — build the project to index them`),
+    ...readJson<string[]>(store, 'bare_conflicts', []).map(
+      (c) => `warning: several checkouts of ${c} under the root — none indexed; keep one checkout or open the session in it`),
+    ...(extra.header ? [extra.header] : []),
+    ...(extra.repos ? reposTable(store, extra.repos, extra.pendingByRepo ?? new Map()) : []),
   ].join('\n');
 }

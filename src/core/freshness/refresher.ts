@@ -115,6 +115,11 @@ export class Refresher {
     return out;
   }
 
+  /** Git checkouts under the root, as last seen (empty until the startup walk finished). */
+  repos(): RepoInfo[] {
+    return this.snapshot?.result().repos ?? [];
+  }
+
   stop(): void {
     this.opts.source.stop();
   }

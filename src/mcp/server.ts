@@ -4,8 +4,12 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { dbPath, NoRootError, resolveRoot, WorktreeError } from '../core/root.js';
 import { openStore, type Store } from '../core/store/store.js';
-import { indexWorkspace } from '../core/indexer.js';
 import { GRAPHTICA_VERSION } from '../core/version.js';
+import { Refresher } from '../core/freshness/refresher.js';
+import { NoWatchSource, type ChangeSource } from '../core/freshness/source.js';
+import { FsChangeSource } from '../core/freshness/fs-source.js';
+import { readFreshnessConfig, type Freshness } from '../core/freshness/config.js';
+import { refreshDerived } from '../core/derived.js';
 import { findSymbol } from '../query/find-symbol.js';
 import { symbolContext } from '../query/symbol-context.js';
 import { callers, callees } from '../query/call-graph.js';
@@ -17,51 +21,70 @@ import { moduleOverview } from '../query/module-overview.js';
 import { impact } from '../query/impact.js';
 
 export interface McpOptions {
-  /** Minimum time between incremental refreshes before a tool call (P3 replaces this with fs.watch). */
-  minRefreshIntervalMs?: number;
   /** Spring profile whose config values are primary */
   profile?: string;
+  /** overrides `<root>/.graphtica/config.json`; default 'auto' */
+  freshness?: Freshness;
+  /** false = no watchers, rescan before every tool call (`--no-watch`) */
+  watch?: boolean;
+  /** tests: the change source for each root */
+  source?: () => ChangeSource;
 }
 
 const KINDS = ['class', 'interface', 'enum', 'record', 'annotation', 'method', 'constructor', 'field'] as const;
 
 export function createMcpServer(startDir: string, opts: McpOptions = {}): McpServer {
-  const interval = opts.minRefreshIntervalMs ?? 2000;
-  const lastRefresh = new Map<string, number>();
   const server = new McpServer({ name: 'graphtica', version: GRAPHTICA_VERSION });
+  const refreshers = new Map<string, Refresher>();
 
-  const withStore = async (fn: (root: string, store: Store) => string) => {
-    let root: string | null = null;
-    let msg = '';
+  /** One refresher per root, created on first use (or right after the handshake for the start root). */
+  const refresherFor = (root: string): Refresher => {
+    let r = refreshers.get(root);
+    if (!r) {
+      const source = opts.source?.() ?? (opts.watch === false ? new NoWatchSource() : new FsChangeSource());
+      r = new Refresher(root, { mode: opts.freshness ?? readFreshnessConfig(root) ?? 'auto', profile: opts.profile, source });
+      r.start();
+      refreshers.set(root, r);
+    }
+    return r;
+  };
+
+  /** Root for this call, or the hint text (no index / worktree / no index.db yet). */
+  const rootOrHint = (): { root: string } | { hint: string } => {
+    let root: string;
     try {
       root = resolveRoot(startDir);
     } catch (e) {
-      if (!(e instanceof NoRootError || e instanceof WorktreeError)) throw e;
-      msg = e.message;
+      if (e instanceof NoRootError || e instanceof WorktreeError) return { hint: e.message };
+      throw e;
     }
-    if (root === null) {
-      // msg holds the NoRootError / WorktreeError hint
-    } else if (!fs.existsSync(dbPath(root))) {
-      msg = `No index yet. Run \`graphtica index\` in ${root}.`;
-    } else {
-      const now = Date.now();
-      if (now - (lastRefresh.get(root) ?? 0) > interval) {
-        lastRefresh.set(root, now);
-        try {
-          await indexWorkspace(root, { profile: opts.profile });
-        } catch (e) {
-          // a failed refresh must not block answering from the existing index
-          process.stderr.write(`graphtica: refresh failed: ${(e as Error).message}\n`);
-        }
-      }
-      const store = openStore(dbPath(root));
-      try {
-        msg = fn(root, store);
-      } finally {
-        store.close();
-      }
+    if (!fs.existsSync(dbPath(root))) return { hint: `No index yet. Run \`graphtica index\` in ${root}.` };
+    return { root };
+  };
+
+  const reply = (msg: string) => ({ content: [{ type: 'text' as const, text: msg }] });
+
+  const withStore = async (fn: (root: string, store: Store) => string, full = false) => {
+    const target = rootOrHint();
+    if ('hint' in target) return reply(target.hint);
+    const r = refresherFor(target.root);
+    // a failed refresh never blocks the answer: the refresher returns a warning line instead (A1)
+    const lines = full ? await r.fullCheck() : await r.beforeTool();
+    const store = openStore(dbPath(target.root));
+    try {
+      return reply([...lines, fn(target.root, store)].join('\n'));
+    } finally {
+      store.close();
     }
-    return { content: [{ type: 'text' as const, text: msg }] };
+  };
+
+  // start watching and the startup index once the client is connected (spec §5.1 step 1: never delays the handshake)
+  server.server.oninitialized = () => {
+    const target = rootOrHint();
+    if ('root' in target) refresherFor(target.root);
+  };
+  server.server.onclose = () => {
+    for (const r of refreshers.values()) r.stop();
   };
 
   const limit = z.number().int().positive().max(500).optional().describe('max result lines (default 30)');
@@ -115,7 +138,11 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
   server.registerTool('status', {
     description: 'Index health: file/symbol counts, share of resolved references, and whether CODEMAP.md is fresh or stale. Call once at session start.',
     inputSchema: {},
-  }, () => withStore((r, s) => status(r, s)));
+  }, () => withStore((root, s) => {
+    const r = refresherFor(root);
+    refreshDerived(root, s);
+    return status(root, s, { header: r.header(), pendingByRepo: r.pendingByRepo(), repos: r.repos() });
+  }, true));
 
   return server;
 }
