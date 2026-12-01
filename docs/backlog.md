@@ -37,6 +37,13 @@ Probe scripts that reproduce the numbers were in the session scratchpad and are 
 5. **`module_overview` hides ambiguity.** With `module`, it silently picks the shortest path when several modules share a name or service name (`src/query/module-overview.ts`). List the candidates instead.
 6. **CODEMAP fingerprint ignores config files.** `status` cannot report the map as stale after a config-only edit made outside an index run. Include config files (or `framework_fp`) in `fingerprint()` in `src/core/codemap.ts`.
 
+### From the P3 overall review (2026-12-01) — later
+
+Source: `docs/superpowers/reviews/2026-12-01-p3-overall-review.md`.
+
+- **Build-system plugin — after MVP, or when a second language lands.** P3a moves file names into plugin-declared `FileRules` (P3 spec §5.10), but `src/core/modules.ts` still parses `pom.xml` / `build.gradle` itself. Move module discovery behind a plugin interface so Node (`package.json`), Python (`pyproject.toml`) or .NET (`*.csproj`) can add modules without touching core.
+- **Nudge hook (optional) — decide after the P4 benchmark.** A Claude Code `PreToolUse` hook on `Grep`/`Read` that reminds the agent to use the Graphtica tools first. It is advisory only: capped per session, never blocks, and does not refresh the map, so it does not reopen the "no hooks" decision (P3 spec §4.2). The idea comes from graphify v8's `hook-guard`. Build it only if the benchmark shows agents skipping the tools.
+
 ### Not covered by the reviewer (spec items left open) — later
 
 - Receivers `RestOperations`, `KafkaOperations` and `ReplyingKafkaTemplate` are not detected. These are missing edges, not wrong ones.
