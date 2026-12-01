@@ -11,6 +11,7 @@ import { FsChangeSource } from '../core/freshness/fs-source.js';
 import { readFreshnessConfig, type Freshness } from '../core/freshness/config.js';
 import { refreshDerived } from '../core/derived.js';
 import { SessionTracker, sessionLine, type SessionFolder } from './session.js';
+import { serverInstructions } from '../agent/guidance.js';
 import { findSymbol } from '../query/find-symbol.js';
 import { symbolContext } from '../query/symbol-context.js';
 import { callers, callees } from '../query/call-graph.js';
@@ -35,7 +36,7 @@ export interface McpOptions {
 const KINDS = ['class', 'interface', 'enum', 'record', 'annotation', 'method', 'constructor', 'field'] as const;
 
 export function createMcpServer(startDir: string, opts: McpOptions = {}): McpServer {
-  const server = new McpServer({ name: 'graphtica', version: GRAPHTICA_VERSION });
+  const server = new McpServer({ name: 'graphtica', version: GRAPHTICA_VERSION }, { instructions: serverInstructions() });
   const refreshers = new Map<string, Refresher>();
 
   /** One refresher per root, created on first use (or right after the handshake for the start root). */

@@ -28,6 +28,16 @@ Every command works from any subfolder: Graphtica walks up to the nearest `.grap
 
 ## Connect your agent
 
+Claude Code plugin (MCP server + a skill that teaches the agent the tools; no hooks):
+
+```
+/plugin install graphtica --marketplace nhpo1995/graphtica
+```
+
+or, on older Claude Code: `/plugin marketplace add nhpo1995/graphtica` then `/plugin install graphtica@graphtica`.
+
+Without the plugin, or for Codex:
+
 ```bash
 graphtica setup claude   # Claude Code: plugin install commands or `claude mcp add …`, and a CLAUDE.md block
 graphtica setup codex    # Codex: the ~/.codex/config.toml snippet and an AGENTS.md block

@@ -55,3 +55,11 @@ describe('mcp server', () => {
     expect(text(r)).toContain('GET /users/{*}  user-service  com.shop.user.UserController#get(Long)');
   });
 });
+
+describe('mcp instructions', () => {
+  it('sends the guidance as server instructions at the handshake', async () => {
+    const { serverInstructions } = await import('../src/agent/guidance.js');
+    const c = await connect(tmpDir());
+    expect(c.getInstructions()).toBe(serverInstructions());
+  });
+});

@@ -16,7 +16,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc && node scripts/copy-assets.mjs",
+    "build": "tsc && node scripts/copy-assets.mjs && node scripts/gen-agent-files.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "bench:perf": "node --import tsx bench/perf/run.ts",
