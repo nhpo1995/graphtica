@@ -116,3 +116,87 @@ describe('indexWorkspace', () => {
     expect(st.changed).toBe(1);
   });
 });
+
+describe('P3 indexer options', () => {
+  it("derived:'lazy' leaves CODEMAP alone and marks it dirty; refreshDerived catches up", async () => {
+    const { refreshDerived } = await import('../src/core/derived.js');
+    const { fingerprint, codemapFingerprint } = await import('../src/core/codemap.js');
+    const root = fixture();
+    await indexWorkspace(root);
+    const before = fs.readFileSync(path.join(root, 'CODEMAP.md'), 'utf8');
+    edit(root, `${APP}/UserRepository.java`, (s) => s.replace('public User findById', 'public long countAll() {\n        return 0;\n    }\n\n    public User findById'));
+    await indexWorkspace(root, { derived: 'lazy' });
+    expect(fs.readFileSync(path.join(root, 'CODEMAP.md'), 'utf8')).toBe(before);
+    const s = openStore(dbPath(root));
+    try {
+      expect(s.getMeta('derived_dirty')).toBe('1');
+      expect(refreshDerived(root, s)).toBe(true);
+      expect(s.getMeta('derived_dirty')).toBe('0');
+      expect(codemapFingerprint(fs.readFileSync(path.join(root, 'CODEMAP.md'), 'utf8'))).toBe(fingerprint(s));
+      expect(refreshDerived(root, s)).toBe(false);
+    } finally {
+      s.close();
+    }
+  });
+
+  it('uses a given walk result instead of walking', async () => {
+    const { walk } = await import('../src/core/walker.js');
+    const { fileRules } = await import('../src/core/file-rules.js');
+    const root = fixture();
+    await indexWorkspace(root);
+    const w = await walk(root, fileRules());
+    const stub = { ...w, files: w.files.filter((f) => !f.path.endsWith('UserRepository.java')) };
+    const stats = await indexWorkspace(root, { walked: stub });
+    expect(stats.removed).toBe(1);
+    const s = openStore(dbPath(root));
+    const paths = (s.db.prepare('SELECT path FROM files').all() as any[]).map((r) => r.path);
+    s.close();
+    expect(paths.some((p: string) => p.endsWith('UserRepository.java'))).toBe(false);
+    // a fresh walk restores it, like a normal run
+    const again = await indexWorkspace(root, { walked: await walk(root, fileRules()) });
+    expect(again.added).toBe(1);
+  });
+
+  it('two racing runs parse a changed file once and end equal to full', async () => {
+    const root = fixture();
+    await indexWorkspace(root);
+    edit(root, `${APP}/UserRepository.java`, (s) => s.replace('findById', 'findOne'));
+    const [a, b] = await Promise.all([indexWorkspace(root), indexWorkspace(root)]);
+    expect(a.added + a.changed + b.added + b.changed).toBe(1);
+    const full = fixture();
+    edit(full, `${APP}/UserRepository.java`, (s) => s.replace('findById', 'findOne'));
+    await indexWorkspace(full, { full: true });
+    expect(dumpRefs(root)).toEqual(dumpRefs(full));
+  });
+
+  it('records aux files, branches and the start time', async () => {
+    const root = fixture();
+    fs.mkdirSync(path.join(root, '.git'));
+    fs.writeFileSync(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    const t0 = Date.now();
+    await indexWorkspace(root);
+    const s = openStore(dbPath(root));
+    try {
+      const aux = JSON.parse(s.getMeta('aux_files')!);
+      const buildFiles = Object.keys(aux).filter((p) => p.endsWith('pom.xml') || p.endsWith('.gradle') || p.endsWith('.kts'));
+      expect(buildFiles.length).toBeGreaterThan(0);
+      expect(aux[buildFiles[0]]).toMatch(/^\d+\|\d+$/);
+      expect(JSON.parse(s.getMeta('branches_at_index')!)).toEqual({ '': 'main' });
+      expect(Number(s.getMeta('index_started_at'))).toBeGreaterThanOrEqual(t0);
+      expect(JSON.parse(s.getMeta('bare_conflicts')!)).toEqual([]);
+    } finally {
+      s.close();
+    }
+  });
+
+  it("incremental equals full with derived:'lazy'", async () => {
+    const inc = fixture();
+    await indexWorkspace(inc);
+    edit(inc, `${APP}/UserRepository.java`, (s) => s.replace('findById', 'findOne'));
+    await indexWorkspace(inc, { derived: 'lazy' });
+    const full = fixture();
+    edit(full, `${APP}/UserRepository.java`, (s) => s.replace('findById', 'findOne'));
+    await indexWorkspace(full, { full: true });
+    expect(dumpRefs(inc)).toEqual(dumpRefs(full));
+  });
+});

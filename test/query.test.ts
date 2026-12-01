@@ -112,3 +112,26 @@ describe('status (P2)', () => {
     s.close();
   });
 });
+
+describe('find_symbol exact name first', () => {
+  it('lists an exact name match before higher-ranked partial matches', async () => {
+    const ws = tmpDir();
+    initRoot(ws);
+    const files: Record<string, string> = {};
+    // 40 RefundXxx classes that call each other so they get a rank > 0
+    for (let i = 0; i < 40; i++) {
+      files[`src/com/x/Refund${i}.java`] = `package com.x;\npublic class Refund${i} { Refund${(i + 1) % 40} next; void run() { next.run(); } }\n`;
+    }
+    writeTree(ws, files);
+    await indexWorkspace(ws);
+    writeTree(ws, { 'src/com/x/Refund.java': 'package com.x;\npublic class Refund { }\n' });
+    await indexWorkspace(ws, { derived: 'lazy' });
+    const s = openStore(dbPath(ws));
+    try {
+      expect(findSymbol(s, { query: 'Refund' }).split('\n')[0]).toContain('com.x.Refund ');
+      expect(findSymbol(s, { query: 'com.x.Refund' }).split('\n')[0]).toContain('com.x.Refund ');
+    } finally {
+      s.close();
+    }
+  });
+});

@@ -1,0 +1,8 @@
+{
+  "name": "graphtica",
+  "version": "0.3.0",
+  "description": "Local code map for Java / Spring workspaces: find symbols, endpoints, callers, cross-service calls and change impact over MCP.",
+  "author": {
+    "name": "Graphtica contributors"
+  }
+}

@@ -16,6 +16,8 @@ export function fingerprint(store: Store): string {
   const rows = store.db.prepare('SELECT path, hash FROM files ORDER BY path').all() as { path: string; hash: string }[];
   const h = crypto.createHash('sha1');
   for (const r of rows) h.update(`${r.path}\t${r.hash}\n`);
+  // config, build files, user rules and profile feed services/ports/endpoints in the map too (backlog: config-only edits)
+  h.update(`framework\t${store.getMeta('framework_fp') ?? ''}\nmodules\t${store.getMeta('module_fp') ?? ''}\n`);
   return h.digest('hex').slice(0, 12);
 }
 

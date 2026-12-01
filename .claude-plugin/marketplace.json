@@ -1,0 +1,14 @@
+{
+  "name": "graphtica",
+  "description": "Graphtica: local code map for AI coding agents",
+  "owner": {
+    "name": "Graphtica contributors"
+  },
+  "plugins": [
+    {
+      "name": "graphtica",
+      "source": "./plugin",
+      "description": "Local code map for Java / Spring workspaces: find symbols, endpoints, callers, cross-service calls and change impact over MCP."
+    }
+  ]
+}

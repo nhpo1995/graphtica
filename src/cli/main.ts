@@ -2,12 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { Command } from 'commander';
-import { dbPath, initRoot, NoRootError, requireRoot, GRAPHTICA_DIR } from '../core/root.js';
+import { dbPath, initRoot, NoRootError, requireRoot, GRAPHTICA_DIR, WorktreeError } from '../core/root.js';
 import { indexWorkspace, type IndexStats } from '../core/indexer.js';
 import { openStore } from '../core/store/store.js';
 import { renderCodemap, writeCodemap, DEFAULT_BUDGET_TOKENS } from '../core/codemap.js';
 import { status } from '../query/status.js';
+import { refreshDerived } from '../core/derived.js';
 import { runMcpStdio } from '../mcp/server.js';
+import { walk } from '../core/walker.js';
+import { fileRules } from '../core/file-rules.js';
+import { diffAgainstIndex } from '../core/pending.js';
+import type { Freshness } from '../core/freshness/config.js';
+import { setupText, upsertMarkedBlock } from './setup.js';
+import { agentsBlock } from '../agent/guidance.js';
 import { GRAPHTICA_VERSION } from '../core/version.js';
 
 const fmt = (s: IndexStats): string =>
@@ -69,6 +76,7 @@ program.command('map').argument('[dir]', 'any folder inside the workspace', '.')
     const root = requireRoot(dir);
     const store = openStore(dbPath(root));
     try {
+      refreshDerived(root, store);
       const budgetTokens = Number(o.budget);
       if (o.stdout) process.stdout.write(renderCodemap(store, { budgetTokens }));
       else {
@@ -81,25 +89,68 @@ program.command('map').argument('[dir]', 'any folder inside the workspace', '.')
   });
 
 program.command('status').argument('[dir]', 'any folder inside the workspace', '.')
-  .action((dir: string) => {
+  .action(async (dir: string) => {
     const root = requireRoot(dir);
+    const w = await walk(root, fileRules());
     const store = openStore(dbPath(root));
     try {
-      console.log(status(root, store));
+      refreshDerived(root, store);
+      const pendingByRepo = new Map<string, number>();
+      for (const c of diffAgainstIndex(root, store, w)) pendingByRepo.set(c.repo, (pendingByRepo.get(c.repo) ?? 0) + 1);
+      console.log(status(root, store, { pendingByRepo, repos: w.repos }));
     } finally {
       store.close();
     }
   });
 
+program.command('setup').argument('<agent>', 'claude or codex').argument('[dir]', 'any folder inside the workspace', '.')
+  .description('print how to connect an agent; --write inserts the guidance block into CLAUDE.md / AGENTS.md')
+  .option('--write', 'insert or update the block between the graphtica markers (asks first)')
+  .option('--yes', 'with --write: do not ask')
+  .action(async (agent: string, dir: string, o: { write?: boolean; yes?: boolean }) => {
+    if (agent !== 'claude' && agent !== 'codex') throw new Error(`setup: agent must be claude or codex, got ${agent}`);
+    const root = requireRoot(dir);
+    console.log(setupText(agent, root));
+    if (!o.write) return;
+    const file = path.join(root, agent === 'claude' ? 'CLAUDE.md' : 'AGENTS.md');
+    const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    let ok = !!o.yes;
+    if (!ok && process.stdin.isTTY) {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      const q = existing === null ? `${file} does not exist. Create it with the Graphtica block? [y/N] ` : `Insert/update the Graphtica block in ${file}? Text outside the markers stays as it is. [y/N] `;
+      ok = /^y(es)?$/i.test((await rl.question(q)).trim());
+      rl.close();
+    }
+    if (!ok) {
+      console.log(`\nNot written. Rerun with --write --yes to update ${file} without a prompt.`);
+      return;
+    }
+    let next: string;
+    try {
+      next = upsertMarkedBlock(existing, agentsBlock());
+    } catch (e) {
+      process.stderr.write(`graphtica: ${file}: ${(e as Error).message}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    fs.writeFileSync(file, next);
+    console.log(`\nUpdated ${file} (only the part between the graphtica markers).`);
+  });
+
 program.command('mcp').argument('[dir]', 'any folder inside the workspace', '.')
   .description('run the MCP server over stdio')
   .option('--profile <name>', 'Spring profile whose config values are primary')
-  .action(async (dir: string, o: { profile?: string }) => {
-    await runMcpStdio(path.resolve(dir), { profile: o.profile });
+  .option('--freshness <mode>', 'auto (update before each tool call) or manual (warn only); default from .graphtica/config.json, else auto')
+  .option('--no-watch', 'no file watchers: check the whole workspace before every tool call')
+  .action(async (dir: string, o: { profile?: string; freshness?: string; watch: boolean }) => {
+    if (o.freshness !== undefined && o.freshness !== 'auto' && o.freshness !== 'manual') {
+      throw new Error(`--freshness must be auto or manual, got ${o.freshness}`);
+    }
+    await runMcpStdio(path.resolve(dir), { profile: o.profile, freshness: o.freshness as Freshness | undefined, watch: o.watch });
   });
 
 program.parseAsync(process.argv).catch((e: unknown) => {
-  if (e instanceof NoRootError) {
+  if (e instanceof NoRootError || e instanceof WorktreeError) {
     process.stderr.write(`${e.message}\n`);
     process.exit(1);
   }

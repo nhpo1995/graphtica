@@ -219,6 +219,7 @@ Re-resolve khi file đổi: xóa file → cascade xóa symbol của nó → ref 
 - **Xác định root:** `<root>` = thư mục chứa `.graphtica/` (tạo bằng `graphtica init`). Mọi lệnh (`index`, `update`, `mcp`, hook) chạy ở thư mục con sẽ đi ngược lên để tìm `.graphtica/`; không tìm thấy → báo lỗi gợi ý chạy `graphtica init` ở thư mục cha, **không** tự tạo index trong repo con.
 - **Repo lồng nhau:** walker đi vào các repo con (kể cả khi repo cha gitignore chúng hoặc dùng submodule) và áp dụng `.gitignore` của từng repo cho phần của repo đó. `files.path` tương đối với `<root>`, nên luôn bắt đầu bằng thư mục repo con (vd `order-service/src/main/java/...`).
 - Resolver ưu tiên symbol cùng module, rồi module mà nó phụ thuộc, rồi phần còn lại (giảm nhầm khi 2 service có class trùng FQN).
+- **Git worktree (P3, xem [P3 spec §5.4](2026-12-01-graphtica-p3-design.md)):** linked worktree (`.git` là file trỏ `…/.git/worktrees/<tên>`, kể cả `.claude/worktrees/*`) không bao giờ được index; submodule (`.git` trỏ `…/.git/modules/…`) vẫn được index. Bare repo: một checkout dưới root → index checkout đó; nhiều checkout → không index checkout nào và `status` cảnh báo. Lệnh / tool chạy trong một worktree nhận thông báo worktree thay vì câu trả lời của checkout khác.
 
 ### 7.5 Linker xuyên service
 
@@ -370,11 +371,12 @@ Ví dụ: xem `docs/idea-overview.md` §8.
 
 ## 13. Giữ bản đồ mới
 
-- **Theo dõi trong MCP server [call]:** MCP server dùng `fs.watch` (recursive) để ghi nhận file đổi vào hàng đợi, kèm quét đầy đủ định kỳ (mặc định 60 s) làm dự phòng khi watcher sót sự kiện. Trước mỗi lời gọi tool, nếu hàng đợi không rỗng → reindex phần đổi (hash khác) → re-resolve → chạy lại framework plugins và linker cho phần bị ảnh hưởng (MVP được phép chạy lại toàn bộ framework plugins + linker nếu đủ nhanh) → cập nhật rank và CODEMAP khi có thay đổi cấu trúc. Cơ chế này không phụ thuộc agent → Codex cũng luôn mới.
-- **Hook Claude Code** (tăng tốc): `PostToolUse` cho `Edit|Write|MultiEdit` → `graphtica update <file>`; `SessionStart` → `graphtica index` (incremental).
+- **Sửa ở P3 (xem [P3 spec §4–§5](2026-12-01-graphtica-p3-design.md)):** MCP server có hai chế độ. `auto` (mặc định): watcher file và watcher git (`HEAD` / `index` trong gitdir của từng repo) **chỉ ghi nhớ** file / repo đổi; trước mỗi lời gọi tool server cập nhật đúng phần đổi rồi mới trả lời; không chạy nền, không quét định kỳ. `manual`: không tự cập nhật, câu trả lời có dòng `⚠ N files changed since last index … run graphtica index`. PageRank và CODEMAP chỉ chạy khi server khởi động, khi gọi `status`, và với CLI `index` / `map`. Không phụ thuộc agent → Codex cũng luôn mới.
+- **Không có hook Claude Code** (người dùng chốt 2026-12-01, P3 spec §4.2).
+- Git worktree: xem §7.4 và P3 spec §5.4 / §6.
 - Walker tôn trọng `.gitignore` và bỏ qua `target/`, `build/`, `.gradle/`, `node_modules/`, `.graphtica/`.
 
-**Mục tiêu hiệu năng [call]:** index lạnh repo ~5.000 file Java < 60 s; cập nhật 1 file < 300 ms; tool MCP thường < 200 ms.
+**Mục tiêu hiệu năng [call]:** index lạnh repo ~5.000 file Java < 60 s; cập nhật 1 file: sửa thân method (không đổi dữ liệu framework) < 300 ms, thay đổi ảnh hưởng framework < 800 ms (P3 spec F3a / F3b); tool MCP thường < 200 ms.
 
 ## 14. CLI
 
@@ -395,7 +397,7 @@ Ví dụ: xem `docs/idea-overview.md` §8.
 **Claude Code** — plugin trong cùng repo (`plugin/`):
 - `.mcp.json` khai báo server `graphtica mcp`.
 - `skills/graphtica/SKILL.md`: đọc CODEMAP đầu phiên; dùng `endpoint`/`symbol_context` trước khi đọc file; dùng `search scope=code` thay grep khi tìm trong code; chạy `impact` sau khi sửa; grep vẫn dùng cho text/config.
-- `hooks/hooks.json`: như §13.
+- Không có `hooks/` (P3 spec §4.2). MCP server gửi thêm `instructions` ngắn lúc handshake (P3 spec §5.5).
 - Marketplace manifest để cài bằng `/plugin`.
 
 **File hướng dẫn có sẵn của team:** thư mục cha đã có `AGENTS.md` và `CLAUDE.md` do team viết. Graphtica **không ghi đè** các file này. `graphtica setup` in ra một đoạn ngắn (trỏ tới `CODEMAP.md` + cách dùng MCP tools), bọc giữa hai marker `<!-- graphtica:start -->` / `<!-- graphtica:end -->`; chỉ chèn vào file khi người dùng đồng ý, và lần sau chỉ cập nhật phần giữa marker **[call]**.

@@ -1,6 +1,6 @@
 {
   "name": "graphtica",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Local code map for AI coding agents: index a Java/Spring workspace into a graph and query it over MCP.",
   "license": "MIT",
   "type": "module",
@@ -11,25 +11,29 @@
     "node": ">=22.13"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
-    "build": "tsc && node scripts/copy-assets.mjs",
+    "build": "tsc && node scripts/copy-assets.mjs && node scripts/gen-agent-files.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench:perf": "node --import tsx bench/perf/run.ts",
+    "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "commander": "^15.1.0",
     "fast-xml-parser": "^5.12.1",
     "ignore": "^7.0.17",
-    "tree-sitter-java": "0.23.5",
     "web-tree-sitter": "0.27.2",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.19.0",
+    "tree-sitter-java": "0.23.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"

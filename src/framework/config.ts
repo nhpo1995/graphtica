@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseAllDocuments } from 'yaml';
-import { CONFIG_FILE } from '../core/walker.js';
 import { ANY_SEGMENT } from '../core/paths.js';
 import { byCodeUnit } from '../core/format.js';
 
@@ -14,6 +13,9 @@ export type { ModuleConfig };
 export interface ConfigOptions { profile?: string }
 
 type Layer = Map<string, string>;
+
+/** Spring config files (basename): application.yml / application-<profile>.properties … */
+export const SPRING_CONFIG_FILE = /^application(-[\w.-]+)?\.(ya?ml|properties)$/;
 
 const MAX_DEPTH = 5;
 const MAX_VARIANTS = 8;
@@ -105,8 +107,9 @@ export function loadModuleConfig(root: string, files: string[], opts: ConfigOpti
 
   // base files first so profile files/documents override consistently
   const usable = files
-    .filter((f) => !('/' + f).includes('/src/test/') && CONFIG_FILE.test(f.slice(f.lastIndexOf('/') + 1)))
-    .sort(byCodeUnit);
+    .filter((f) => !('/' + f).includes('/src/test/') && SPRING_CONFIG_FILE.test(f.slice(f.lastIndexOf('/') + 1)))
+    // later files override earlier ones: .yml before .properties, because Spring Boot lets .properties win
+    .sort((a, b) => byCodeUnit(a.replace(/.(ya?ml|properties)$/, ''), b.replace(/.(ya?ml|properties)$/, '')) || (a.endsWith('.properties') ? 1 : 0) - (b.endsWith('.properties') ? 1 : 0) || byCodeUnit(a, b));
   for (const rel of usable) {
     let text: string;
     try {
@@ -115,7 +118,7 @@ export function loadModuleConfig(root: string, files: string[], opts: ConfigOpti
       continue;
     }
     const baseName = rel.slice(rel.lastIndexOf('/') + 1);
-    const fileProfile = baseName.match(CONFIG_FILE)![1]?.slice(1) ?? null;
+    const fileProfile = baseName.match(SPRING_CONFIG_FILE)![1]?.slice(1) ?? null;
     if (baseName.endsWith('.properties')) {
       for (const [k, v] of parseProperties(text)) layerFor(fileProfile).set(k, v);
       continue;

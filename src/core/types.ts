@@ -143,9 +143,25 @@ export interface Resolver {
 export interface LanguagePlugin {
   id: string;
   extensions: string[];
+  /** build files that define modules (basenames) */
+  buildFiles?: string[];
+  /** build output dir name → the only child descended into (generated sources) */
+  buildDirs?: Record<string, string>;
   init(): Promise<void>;
   extract(relPath: string, source: string): Extracted;
   createResolver(index: SymbolIndex): Resolver;
+}
+
+/** Which file names the walker, snapshot, watcher and pending diff care about — assembled from plugins (P3 spec §5.10). */
+export interface FileRules {
+  /** source extensions, lower-case, with the dot */
+  extensions: string[];
+  /** build file basenames */
+  buildFiles: string[];
+  /** build output dir → the only child descended into (its files are marked generated) */
+  buildDirs: Record<string, string>;
+  /** framework config file basenames */
+  configFiles: RegExp[];
 }
 
 // ── Framework layer (spec §6.1) ──────────────────────────────────────────────
@@ -188,6 +204,8 @@ export interface EnrichContext {
   module: FrameworkModule;
   config: ModuleConfig;
   emit: Emit;
+  /** scratch space shared by all plugins × modules of one framework run (caches of read-only DB data) */
+  shared?: Map<string, unknown>;
 }
 
 export interface FrameworkPlugin {

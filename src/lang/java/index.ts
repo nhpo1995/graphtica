@@ -8,6 +8,8 @@ import { JavaResolver } from './resolver.js';
 export const javaPlugin: LanguagePlugin = {
   id: 'java',
   extensions: ['.java'],
+  buildFiles: ['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'],
+  buildDirs: { target: 'generated-sources', build: 'generated' },
   init: initJavaParser,
   extract(relPath: string, source: string): Extracted {
     const tree = parseJava(source);

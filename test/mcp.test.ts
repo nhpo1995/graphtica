@@ -9,8 +9,8 @@ import { initRoot } from '../src/core/root.js';
 import { javaPlugin } from '../src/lang/java/index.js';
 import { copyFixture, tmpDir } from './helpers.js';
 
-async function connect(dir: string, minIntervalMs?: number): Promise<Client> {
-  const server = createMcpServer(dir, { minRefreshIntervalMs: minIntervalMs });
+async function connect(dir: string): Promise<Client> {
+  const server = createMcpServer(dir);
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
   const client = new Client({ name: 'test', version: '0.0.0' });
@@ -46,18 +46,6 @@ describe('mcp server', () => {
     expect(text(r)).toContain('graphtica init');
   });
 
-  it('refreshes the index before answering after files change', async () => {
-    const root = copyFixture('java-basic');
-    initRoot(root);
-    await indexWorkspace(root);
-    const c = await connect(root, 2000);
-    await c.callTool({ name: 'status', arguments: {} });
-    const p = path.join(root, 'app/src/main/java/com/acme/app/UserRepository.java');
-    fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('public User findById', 'public long countAll() {\n        return 0;\n    }\n\n    public User findById'));
-    await new Promise((r) => setTimeout(r, 2100));
-    const r = await c.callTool({ name: 'find_symbol', arguments: { query: 'countAll' } });
-    expect(text(r)).toContain('com.acme.app.UserRepository#countAll()');
-  });
   it('endpoint tool answers on a spring workspace', async () => {
     const root = copyFixture('spring-micro');
     initRoot(root);
@@ -65,5 +53,13 @@ describe('mcp server', () => {
     const c = await connect(root);
     const r = await c.callTool({ name: 'endpoint', arguments: { query: 'GET /users/{id}' } });
     expect(text(r)).toContain('GET /users/{*}  user-service  com.shop.user.UserController#get(Long)');
+  });
+});
+
+describe('mcp instructions', () => {
+  it('sends the guidance as server instructions at the handshake', async () => {
+    const { serverInstructions } = await import('../src/agent/guidance.js');
+    const c = await connect(tmpDir());
+    expect(c.getInstructions()).toBe(serverInstructions());
   });
 });

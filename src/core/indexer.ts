@@ -1,18 +1,19 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { dbPath } from './root.js';
-import { walk, type WalkedFile } from './walker.js';
+import { dbPath, GRAPHTICA_DIR } from './root.js';
+import { walk, type WalkedFile, type WalkResult } from './walker.js';
+import { readBranch } from './git.js';
 import { discoverModules, moduleForFile } from './modules.js';
 import { openStore, type Store } from './store/store.js';
 import { resolveSites } from './resolve.js';
-import { createSymbolIndex, TYPE_KINDS } from './symbol-index.js';
-import { allExtensions, allLanguages, languageFor } from '../lang/registry.js';
+import { createSymbolIndex, TYPE_KINDS, type StoreSymbolIndex } from './symbol-index.js';
+import { allLanguages, languageFor } from '../lang/registry.js';
 import type { IndexedSymbol } from './types.js';
 import { GRAPHTICA_VERSION } from './version.js';
 import { computeRanks } from './rank.js';
 import { writeCodemap } from './codemap.js';
 import path from 'node:path';
-import { CONFIG_FILE } from './walker.js';
+import { fileRules, isConfigFile } from './file-rules.js';
 import { frameworkFingerprint, runFrameworks } from './framework.js';
 
 export { GRAPHTICA_VERSION } from './version.js';
@@ -22,9 +23,47 @@ export interface IndexStats {
   skippedLarge: number; refsTotal: number; refsResolved: number; ms: number;
 }
 
-export interface IndexOptions { onlyPaths?: string[]; full?: boolean; profile?: string }
+export interface IndexOptions {
+  onlyPaths?: string[];
+  full?: boolean;
+  profile?: string;
+  /** use this walk instead of walking (the refresher's in-memory snapshot) */
+  walked?: WalkResult;
+  /** 'eager' (default): PageRank + CODEMAP after a change; 'lazy': defer them (meta derived_dirty = '1') */
+  derived?: 'eager' | 'lazy';
+  /** ms epoch: when the DB stays locked by another writer, retry until then, then throw IndexBusyError */
+  deadline?: number;
+}
+
+/** Another process held the write lock past the caller's deadline. */
+export class IndexBusyError extends Error {
+  constructor() {
+    super('index is busy (another graphtica process is writing)');
+    this.name = 'IndexBusyError';
+  }
+}
+
+const isBusy = (e: unknown): boolean => {
+  const x = e as { errcode?: number; message?: string };
+  return x?.errcode === 5 || x?.errcode === 6 || /database is (locked|busy)/i.test(x?.message ?? '');
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** size|mtime of every walked non-source file (config, build) and the user rules file. */
+function auxFiles(root: string, w: WalkResult): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const f of w.files) if (languageFor(f.path) === null) out[f.path] = `${f.size}|${f.mtimeMs}`;
+  const rules = `${GRAPHTICA_DIR}/rules.yaml`;
+  try {
+    const st = fs.statSync(path.join(root, rules));
+    out[rules] = `${st.size}|${Math.floor(st.mtimeMs)}`;
+  } catch { /* no user rules */ }
+  return out;
+}
 
 const sha1 = (buf: Buffer): string => crypto.createHash('sha1').update(buf).digest('hex');
+/** Content fingerprint stored in files.hash (change detection only). */
+export { sha1 as contentHash };
 const lastSegment = (t: string): string => t.slice(t.lastIndexOf('.') + 1);
 
 let initialized = false;
@@ -47,10 +86,10 @@ function syncModules(store: Store, root: string, files: WalkedFile[]) {
   return { mods, ids };
 }
 
-function recomputeOverrides(store: Store, changedFileIds: number[], extraTypeIds: number[] = []): void {
+function recomputeOverrides(store: Store, changedFileIds: number[], extraTypeIds: number[] = [], shared?: StoreSymbolIndex): void {
   store.db.prepare("DELETE FROM refs WHERE kind = 'overrides' AND target_id IS NULL").run();
   if (changedFileIds.length === 0 && extraTypeIds.length === 0) return;
-  const index = createSymbolIndex(store);
+  const index = shared ?? createSymbolIndex(store);
   const placeholders = changedFileIds.map(() => '?').join(',');
   const changedTypes = changedFileIds.length === 0 ? [] : (store.db.prepare(`SELECT id FROM symbols WHERE file_id IN (${placeholders}) AND kind IN ('class','interface','enum','record','annotation')`)
     .all(...changedFileIds) as { id: number }[]).map((r) => r.id);
@@ -126,16 +165,24 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
   try {
     const stats: IndexStats = { added: 0, changed: 0, removed: 0, unchanged: 0, parseErrors: 0, skippedLarge: 0, refsTotal: 0, refsResolved: 0, ms: 0 };
 
-    const w = await walk(root, allExtensions());
+    const rules = fileRules();
+    // taken before any file is read: a file modified after this stays pending even if this run read it (manual mode)
+    const startedAt = Date.now();
+    const w = opts.walked ?? await walk(root, rules);
     stats.skippedLarge = w.skippedLarge.length;
     const sources = w.files.filter((f) => languageFor(f.path) !== null);
     const only = opts.onlyPaths ? new Set(opts.onlyPaths.map((p) => p.replace(/\\/g, '/'))) : null;
 
+    store.setMeta('root_name', path.basename(path.resolve(root)));
+    let moduleGraphChanged = false;
+    let frameworkRan = false;
+    const run = () => store.tx(() => {
+    stats.added = stats.changed = stats.removed = stats.unchanged = stats.parseErrors = 0;
+    // the diff runs inside the write transaction, so a second writer sees this run's hashes and parses nothing again
     const known = opts.full ? new Map<string, ReturnType<Store['listFiles']>[number]>() : new Map(store.listFiles().map((f) => [f.path, f]));
     const toAdd: WalkedFile[] = [];
     const toChange: { f: WalkedFile; buf: Buffer }[] = [];
     const toRemove: string[] = [];
-    const contents = new Map<string, Buffer>();
     const seen = new Set<string>();
 
     for (const f of sources) {
@@ -164,7 +211,6 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
         stats.unchanged++;
       } else {
         toChange.push({ f, buf });
-        contents.set(f.path, buf);
       }
     }
     for (const p of known.keys()) {
@@ -173,10 +219,6 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       toRemove.push(p);
     }
 
-    store.setMeta('root_name', path.basename(path.resolve(root)));
-    let moduleGraphChanged = false;
-    let frameworkRan = false;
-    store.tx(() => {
       // --full: wipe inside the same transaction so a failure keeps the previous index
       if (opts.full) store.db.exec('DELETE FROM files; DELETE FROM module_deps; DELETE FROM modules;');
       const { mods, ids } = syncModules(store, root, w.files);
@@ -287,8 +329,8 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
 
       // re-resolve set
       if (modulesChanged) {
-        resolveSites(store, 'all');
-        recomputeOverrides(store, (store.db.prepare('SELECT id FROM files').all() as { id: number }[]).map((r) => r.id));
+        const index = resolveSites(store, 'all');
+        recomputeOverrides(store, (store.db.prepare('SELECT id FROM files').all() as { id: number }[]).map((r) => r.id), [], index);
         moduleGraphChanged = true;
       } else {
         const sites = new Set<number>(newSites);
@@ -312,11 +354,11 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
           else if (r.kind !== 'call' && insertedTypeNames.has(tn)) sites.add(r.id);
           else if (r.receiver_type !== null && (typeFqns.has(r.receiver_type) || insertedTypeNames.has(lastSegment(r.receiver_type)))) sites.add(r.id);
         }
-        if (sites.size) resolveSites(store, [...sites]);
-        recomputeOverrides(store, changedFileIds, [...subtypeIds]);
+        const index = sites.size ? resolveSites(store, [...sites]) : undefined;
+        recomputeOverrides(store, changedFileIds, [...subtypeIds], index);
       }
       // framework layer: recomputed fully whenever sources, modules, config, user rules or profile changed
-      const configWalked = w.files.filter((f) => CONFIG_FILE.test(f.path.slice(f.path.lastIndexOf('/') + 1)));
+      const configWalked = w.files.filter((f) => isConfigFile(rules, f.path.slice(f.path.lastIndexOf('/') + 1)));
       const ffp = frameworkFingerprint(root, configWalked, opts.profile);
       if (modulesChanged || stats.added + stats.changed + stats.removed > 0 || store.getMeta('framework_fp') !== ffp) {
         runFrameworks(store, root, configWalked.map((f) => f.path), { profile: opts.profile, modules: mods });
@@ -330,14 +372,37 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       store.setMeta('indexed_at', new Date().toISOString());
       store.setMeta('graphtica_version', GRAPHTICA_VERSION);
       store.setMeta('skipped_large', String(stats.skippedLarge));
+      store.setMeta('index_started_at', String(startedAt));
+      store.setMeta('aux_files', JSON.stringify(auxFiles(root, w)));
+      store.setMeta('branches_at_index', JSON.stringify(Object.fromEntries(w.repos.map((r) => [r.path, readBranch(r.gitDir)]))));
+      store.setMeta('bare_conflicts', JSON.stringify(w.bareConflicts));
     });
+    for (;;) {
+      try {
+        run();
+        break;
+      } catch (e) {
+        if (!isBusy(e) || opts.deadline === undefined) throw e;
+        if (Date.now() >= opts.deadline) throw new IndexBusyError();
+        await sleep(50);
+      }
+    }
 
     const anyChange = moduleGraphChanged || frameworkRan || stats.added + stats.changed + stats.removed > 0;
-    if (anyChange) computeRanks(store);
-    if (anyChange || !fs.existsSync(path.join(root, 'CODEMAP.md'))) writeCodemap(root, store);
-    const rs = refStats(store);
-    stats.refsTotal = rs.total;
-    stats.refsResolved = rs.resolved;
+    if (opts.derived === 'lazy') {
+      if (anyChange) store.setMeta('derived_dirty', '1');
+    } else {
+      const dirty = anyChange || store.getMeta('derived_dirty') === '1';
+      if (dirty) computeRanks(store);
+      if (dirty || !fs.existsSync(path.join(root, 'CODEMAP.md'))) writeCodemap(root, store);
+      store.setMeta('derived_dirty', '0');
+    }
+    // lazy runs answer tool calls: the resolve-rate summary is only for the CLI and status
+    if (opts.derived !== 'lazy') {
+      const rs = refStats(store);
+      stats.refsTotal = rs.total;
+      stats.refsResolved = rs.resolved;
+    }
     stats.ms = Date.now() - t0;
     return stats;
   } finally {

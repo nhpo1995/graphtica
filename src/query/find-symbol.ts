@@ -35,7 +35,10 @@ export function findSymbol(store: Store, q: { query: string; kind?: SymbolKind; 
     .all(...tokens.map((t) => `%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`), ...filterArgs) as unknown as SymRow[];
 
   const seen = new Set(prefix.map((r) => r.id));
-  const rows = [...prefix, ...contains.filter((r) => !seen.has(r.id))];
+  const all = [...prefix, ...contains.filter((r) => !seen.has(r.id))];
+  // exact name / FQN first: a class the agent just created has rank 0 until the next CODEMAP refresh (P3 spec §5.2)
+  const isExact = (r: SymRow) => r.name === q.query || r.fqn === q.query;
+  const rows = [...all.filter(isExact), ...all.filter((r) => !isExact(r))];
   if (rows.length === 0) return `No symbol matches "${q.query}".`;
   return truncate(rows.map(symLine), q.limit ?? DEFAULT_LIMIT, q.offset ?? 0).join('\n');
 }

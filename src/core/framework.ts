@@ -42,6 +42,9 @@ function deepestModule(modulePaths: { id: number; path: string }[], filePath: st
   return best?.id ?? null;
 }
 
+/** Root-module paths have no leading '/', so prefix one before looking for the segment. */
+export const isTestSource = (p: string): boolean => ('/' + p).includes('/src/test/');
+
 function makeEmit(store: Store): Emit {
   const db = store.db;
   const insTag = db.prepare('INSERT INTO tags(symbol_id, key, value) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM tags WHERE symbol_id = ? AND key = ? AND value = ?)');
@@ -53,22 +56,42 @@ function makeEmit(store: Store): Emit {
     WHERE NOT EXISTS (SELECT 1 FROM channels WHERE symbol_id = ? AND broker = ? AND direction = ? AND name = ? AND line = ?)`);
   const insEn = db.prepare('INSERT INTO entities(symbol_id, table_name) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM entities WHERE symbol_id = ?)');
   const setSvc = db.prepare('UPDATE modules SET service_name = ?, port = ?, context_path = ? WHERE id = ?');
+  const pathOf = db.prepare('SELECT f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id = ?');
+  const testCache = new Map<number, boolean>();
+  /** test sources (src/test/...) never create services, endpoints, calls or channels (backlog: fake concepts) */
+  const inTest = (symbolId: number): boolean => {
+    let t = testCache.get(symbolId);
+    if (t === undefined) {
+      const p = (pathOf.get(symbolId) as { path: string } | undefined)?.path ?? '';
+      testCache.set(symbolId, (t = isTestSource(p)));
+    }
+    return t;
+  };
   return {
     service: (e) => { setSvc.run(e.name, e.port, e.contextPath, e.moduleId); },
     endpoint: (e) => {
+      if (inTest(e.symbolId)) return;
       const norm = normalizePath(e.path);
       const m = e.httpMethod.toUpperCase();
       insEp.run(e.symbolId, m, e.path, norm, e.moduleId, e.symbolId, m, norm);
     },
     remoteCall: (e) => {
+      if (inTest(e.symbolId)) return;
       const variants = e.variants.length ? e.variants : [{ targetService: null, path: null }];
       const p = variants[0];
       insRc.run(e.symbolId, e.client, p.targetService, e.httpMethod.toUpperCase(), p.path, p.path === null ? null : normalizePath(p.path),
         e.line, e.confidence ?? 1, e.moduleId, JSON.stringify(variants));
     },
-    channel: (e) => { insCh.run(e.symbolId, e.broker, e.direction, e.name, e.line, e.moduleId, e.symbolId, e.broker, e.direction, e.name, e.line); },
-    entity: (e) => { insEn.run(e.symbolId, e.tableName, e.symbolId); },
-    tag: (e) => { insTag.run(e.symbolId, e.key, e.value, e.symbolId, e.key, e.value); },
+    channel: (e) => {
+      if (inTest(e.symbolId)) return;
+      insCh.run(e.symbolId, e.broker, e.direction, e.name, e.line, e.moduleId, e.symbolId, e.broker, e.direction, e.name, e.line);
+    },
+    entity: (e) => {
+      if (!inTest(e.symbolId)) insEn.run(e.symbolId, e.tableName, e.symbolId);
+    },
+    tag: (e) => {
+      if (!inTest(e.symbolId)) insTag.run(e.symbolId, e.key, e.value, e.symbolId, e.key, e.value);
+    },
   };
 }
 
@@ -156,6 +179,7 @@ export function runFrameworks(store: Store, root: string, configFiles: string[],
       channel: (e) => baseEmit.channel({ ...e, moduleId: ownerId }),
     });
     const enabled: string[] = [];
+    const shared = new Map<string, unknown>();
     for (const p of plugins) {
       let n = 0;
       for (const m of modRows) {
@@ -172,7 +196,7 @@ export function runFrameworks(store: Store, root: string, configFiles: string[],
         const lib = owner !== null && owner !== m.id;
         // a library module without its own config reads the owning service's config (placeholders in @Value etc.)
         const config = lib && !(filesByModule.get(m.id)?.length) ? configOf(owner) : configOf(m.id);
-        p.enrich({ db, module: fm, config, emit: lib ? emitFor(owner) : baseEmit });
+        p.enrich({ db, module: fm, config, emit: lib ? emitFor(owner) : baseEmit, shared });
       }
       if (n > 0) enabled.push(`${p.id}:${n}`);
     }
