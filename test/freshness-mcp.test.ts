@@ -5,29 +5,14 @@ import { spawnSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer, type McpOptions } from '../src/mcp/server.js';
-import type { ChangeSink, ChangeSource, WatchState } from '../src/core/freshness/source.js';
-import type { RepoInfo } from '../src/core/walker.js';
 import { indexWorkspace } from '../src/core/indexer.js';
 import { initRoot } from '../src/core/root.js';
 import { javaPlugin } from '../src/lang/java/index.js';
 import { copyFixture, dumpConcepts, tmpDir } from './helpers.js';
+import { REPO, FakeSource, addMethod, indexedJavaBasic } from './freshness-helpers.js';
 
-const APP = 'app/src/main/java/com/acme/app';
-const REPO = `${APP}/UserRepository.java`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const text = (r: any): string => r.content.map((c: any) => c.text).join('\n');
-
-class FakeSource implements ChangeSource {
-  sink: ChangeSink | null = null;
-  async start(_root: string, _repos: RepoInfo[], sink: ChangeSink): Promise<void> {
-    this.sink = sink;
-  }
-  updateRepos(): void {}
-  stop(): void {}
-  state(): WatchState {
-    return { kind: 'ok' };
-  }
-}
 
 async function connect(dir: string, opts: McpOptions = {}): Promise<Client> {
   const server = createMcpServer(dir, opts);
@@ -36,22 +21,6 @@ async function connect(dir: string, opts: McpOptions = {}): Promise<Client> {
   const client = new Client({ name: 'test', version: '0.0.0' });
   await client.connect(b);
   return client;
-}
-
-async function indexedJavaBasic(git = false): Promise<string> {
-  const root = copyFixture('java-basic');
-  initRoot(root);
-  if (git) {
-    fs.mkdirSync(path.join(root, '.git'));
-    fs.writeFileSync(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/feat-x\n');
-  }
-  await indexWorkspace(root);
-  return root;
-}
-
-function addMethod(root: string, name = 'countAll'): void {
-  const p = path.join(root, REPO);
-  fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('public User findById', `public long ${name}() {\n        return 0;\n    }\n\n    public User findById`));
 }
 
 beforeAll(async () => {
@@ -87,7 +56,7 @@ describe('mcp freshness', () => {
   });
 
   it('status shows freshness, watch, repos and branches', async () => {
-    const root = await indexedJavaBasic(true);
+    const root = await indexedJavaBasic('ref: refs/heads/feat-x');
     const src = new FakeSource();
     const c = await connect(root, { source: () => src, freshness: 'manual' });
     const out = text(await c.callTool({ name: 'status', arguments: {} }));
@@ -171,7 +140,7 @@ describe('mcp freshness with real git', () => {
 
 describe('cli status', () => {
   it('prints the repos table', async () => {
-    const root = await indexedJavaBasic(true);
+    const root = await indexedJavaBasic('ref: refs/heads/feat-x');
     const { fileURLToPath, pathToFileURL } = await import('node:url');
     const here = path.dirname(fileURLToPath(import.meta.url));
     const r = spawnSync(process.execPath, ['--import', pathToFileURL(path.join(here, '..', 'node_modules', 'tsx', 'dist', 'loader.mjs')).href,

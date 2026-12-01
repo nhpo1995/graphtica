@@ -17,6 +17,9 @@ import { setupText, upsertMarkedBlock } from './setup.js';
 import { agentsBlock } from '../agent/guidance.js';
 import { GRAPHTICA_VERSION } from '../core/version.js';
 
+/** CLI writes wait this long for a running MCP server update to finish (it holds the write lock) */
+const CLI_BUSY_WAIT_MS = 120_000;
+
 const fmt = (s: IndexStats): string =>
   `added ${s.added}, changed ${s.changed}, removed ${s.removed}, unchanged ${s.unchanged}, parse errors ${s.parseErrors}, refs resolved ${s.refsResolved}/${s.refsTotal} (${s.ms} ms)`;
 
@@ -57,7 +60,7 @@ program.command('index').argument('[dir]', 'any folder inside the workspace', '.
   .option('--profile <name>', 'Spring profile whose config values are primary')
   .action(async (dir: string, o: { full?: boolean; profile?: string }) => {
     const root = requireRoot(dir);
-    console.log(fmt(await indexWorkspace(root, { full: !!o.full, profile: o.profile })));
+    console.log(fmt(await indexWorkspace(root, { full: !!o.full, profile: o.profile, deadline: Date.now() + CLI_BUSY_WAIT_MS })));
     console.log(`CODEMAP.md written to ${root}`);
   });
 
@@ -66,7 +69,7 @@ program.command('update').argument('<files...>', 'files to reindex')
   .action(async (files: string[], o: { profile?: string }) => {
     const root = requireRoot(process.cwd());
     const rel = files.map((f) => path.relative(root, path.resolve(f)).split(path.sep).join('/'));
-    console.log(fmt(await indexWorkspace(root, { onlyPaths: rel, profile: o.profile })));
+    console.log(fmt(await indexWorkspace(root, { onlyPaths: rel, profile: o.profile, deadline: Date.now() + CLI_BUSY_WAIT_MS })));
   });
 
 program.command('map').argument('[dir]', 'any folder inside the workspace', '.')

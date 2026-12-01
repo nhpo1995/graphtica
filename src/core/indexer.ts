@@ -49,6 +49,20 @@ const isBusy = (e: unknown): boolean => {
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Run `fn`; while another writer holds the DB, retry until `deadline` (none = fail at once), then IndexBusyError. */
+async function retryWhileBusy(fn: () => void, deadline: number | undefined): Promise<void> {
+  for (;;) {
+    try {
+      fn();
+      return;
+    } catch (e) {
+      if (!isBusy(e) || deadline === undefined) throw e;
+      if (Date.now() >= deadline) throw new IndexBusyError();
+      await sleep(50);
+    }
+  }
+}
+
 /** size|mtime of every walked non-source file (config, build) and the user rules file. */
 function auxFiles(root: string, w: WalkResult): Record<string, string> {
   const out: Record<string, string> = {};
@@ -173,10 +187,10 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
     const sources = w.files.filter((f) => languageFor(f.path) !== null);
     const only = opts.onlyPaths ? new Set(opts.onlyPaths.map((p) => p.replace(/\\/g, '/'))) : null;
 
-    store.setMeta('root_name', path.basename(path.resolve(root)));
     let moduleGraphChanged = false;
     let frameworkRan = false;
     const run = () => store.tx(() => {
+    store.setMeta('root_name', path.basename(path.resolve(root)));
     stats.added = stats.changed = stats.removed = stats.unchanged = stats.parseErrors = 0;
     // the diff runs inside the write transaction, so a second writer sees this run's hashes and parses nothing again
     const known = opts.full ? new Map<string, ReturnType<Store['listFiles']>[number]>() : new Map(store.listFiles().map((f) => [f.path, f]));
@@ -376,26 +390,20 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       store.setMeta('aux_files', JSON.stringify(auxFiles(root, w)));
       store.setMeta('branches_at_index', JSON.stringify(Object.fromEntries(w.repos.map((r) => [r.path, readBranch(r.gitDir)]))));
       store.setMeta('bare_conflicts', JSON.stringify(w.bareConflicts));
-    });
-    for (;;) {
-      try {
-        run();
-        break;
-      } catch (e) {
-        if (!isBusy(e) || opts.deadline === undefined) throw e;
-        if (Date.now() >= opts.deadline) throw new IndexBusyError();
-        await sleep(50);
+      if (opts.derived === 'lazy' && (moduleGraphChanged || frameworkRan || stats.added + stats.changed + stats.removed > 0)) {
+        store.setMeta('derived_dirty', '1');
       }
-    }
+    });
+    await retryWhileBusy(run, opts.deadline);
 
     const anyChange = moduleGraphChanged || frameworkRan || stats.added + stats.changed + stats.removed > 0;
-    if (opts.derived === 'lazy') {
-      if (anyChange) store.setMeta('derived_dirty', '1');
-    } else {
-      const dirty = anyChange || store.getMeta('derived_dirty') === '1';
-      if (dirty) computeRanks(store);
-      if (dirty || !fs.existsSync(path.join(root, 'CODEMAP.md'))) writeCodemap(root, store);
-      store.setMeta('derived_dirty', '0');
+    if (opts.derived !== 'lazy') {
+      await retryWhileBusy(() => {
+        const dirty = anyChange || store.getMeta('derived_dirty') === '1';
+        if (dirty) computeRanks(store);
+        if (dirty || !fs.existsSync(path.join(root, 'CODEMAP.md'))) writeCodemap(root, store);
+        store.setMeta('derived_dirty', '0');
+      }, opts.deadline);
     }
     // lazy runs answer tool calls: the resolve-rate summary is only for the CLI and status
     if (opts.derived !== 'lazy') {
