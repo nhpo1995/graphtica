@@ -1,17 +1,17 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Store } from './store/store.js';
 import type { WalkResult, WalkedFile } from './walker.js';
 import { languageFor } from '../lang/registry.js';
 import { GRAPHTICA_DIR } from './root.js';
-import { byCodeUnit } from './format.js';
+import { byCodeUnit, trimTrailingSlashes } from './format.js';
+// the indexer's content hash (change detection, not security): pending must compare with exactly what it stored
+import { contentHash as sha1 } from './indexer.js';
 
 /** A file whose disk state differs from the index. repo = RepoInfo.path owning it ('' = root). */
 export interface PendingChange { path: string; repo: string }
 
 const RULES = `${GRAPHTICA_DIR}/rules.yaml`;
-const sha1 = (buf: Buffer): string => crypto.createHash('sha1').update(buf).digest('hex');
 
 function readMeta<T>(store: Store, key: string, fallback: T): T {
   try {
@@ -31,7 +31,7 @@ function readMeta<T>(store: Store, key: string, fallback: T): T {
  * `candidates` limits the check to those paths (a directory covers everything under it); absent → the whole walk.
  */
 export function diffAgainstIndex(root: string, store: Store, walked: WalkResult, candidates?: Iterable<string>): PendingChange[] {
-  const only = candidates ? [...new Set([...candidates].map((p) => p.replace(/\\/g, '/').replace(/\/+$/, '')))] : null;
+  const only = candidates ? [...new Set([...candidates].map((p) => trimTrailingSlashes(p.replace(/\\/g, '/'))))] : null;
   // a candidate names a file or a directory (everything under it)
   const want = (p: string) => only === null || only.some((c) => c === '' || p === c || p.startsWith(c + '/'));
   const startedAt = Number(store.getMeta('index_started_at') ?? '0');

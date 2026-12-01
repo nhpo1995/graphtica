@@ -34,9 +34,11 @@ export function readGitInfo(absDir: string): GitInfo | null {
   }
   if (st.isDirectory()) return { kind: 'main', gitDir: dotGit, commonDir: dotGit, mainWorktree: absDir };
   if (!st.isFile()) return null;
-  const m = /^gitdir:\s*(.+?)\s*$/m.exec(readText(dotGit) ?? '');
-  if (!m) return null;
-  const gitDir = path.resolve(absDir, m[1]);
+  // string ops, not a lazy regex with \s* on both sides (backtracking, Sonar S8786)
+  const line = (readText(dotGit) ?? '').split('\n').map((l) => l.trim()).find((l) => l.startsWith('gitdir:'));
+  const target = line?.slice('gitdir:'.length).trim();
+  if (!target) return null;
+  const gitDir = path.resolve(absDir, target);
   const segments = gitDir.split(/[\\/]/);
   if (segments.at(-2) === 'worktrees') {
     const common = readText(path.join(gitDir, 'commondir'))?.trim();

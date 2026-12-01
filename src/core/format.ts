@@ -26,3 +26,10 @@ export function compactSignature(sig: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/** `a/b///` → `a/b`. A loop, not `/\/+$/`: that regex backtracks quadratically on long runs of slashes. */
+export function trimTrailingSlashes(p: string): string {
+  let end = p.length;
+  while (end > 0 && p[end - 1] === '/') end--;
+  return p.slice(0, end);
+}

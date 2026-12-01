@@ -7,6 +7,7 @@ import { dbPath } from '../root.js';
 import { lockPath } from '../git.js';
 import { fileRules } from '../file-rules.js';
 import type { RepoInfo } from '../walker.js';
+import { byCodeUnit } from '../format.js';
 import type { ChangeSink, ChangeSource } from './source.js';
 import type { Freshness } from './config.js';
 
@@ -29,7 +30,7 @@ const under = (p: string, dir: string) => dir === '' || p === dir || p.startsWit
 
 export const updatingLine = (n: number) => `⚠ index is updating (${n} files pending) — results may be outdated`;
 export function changedLine(changes: PendingChange[]): string {
-  const repos = [...new Set(changes.map((c) => c.repo || '(root)'))].sort();
+  const repos = [...new Set(changes.map((c) => c.repo || '(root)'))].sort(byCodeUnit);
   const shown = repos.length > 3 ? [...repos.slice(0, 3), '…'] : repos;
   return `⚠ ${changes.length} files changed since last index (${shown.join(', ')}) — run \`graphtica index\``;
 }

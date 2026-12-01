@@ -62,6 +62,8 @@ function auxFiles(root: string, w: WalkResult): Record<string, string> {
 }
 
 const sha1 = (buf: Buffer): string => crypto.createHash('sha1').update(buf).digest('hex');
+/** Content fingerprint stored in files.hash (change detection only). */
+export { sha1 as contentHash };
 const lastSegment = (t: string): string => t.slice(t.lastIndexOf('.') + 1);
 
 let initialized = false;

@@ -6,6 +6,7 @@ import { fileRules } from '../file-rules.js';
 import { readGitInfo } from '../git.js';
 import { ALWAYS_SKIP, decideDir, decideFile, startState, withGitignore, type Matcher, type RepoInfo } from '../walker.js';
 import { GRAPHTICA_DIR } from '../root.js';
+import { trimTrailingSlashes } from '../format.js';
 import type { ChangeSink, ChangeSource, WatchState } from './source.js';
 
 const slash = (p: string) => p.replace(/\\/g, '/');
@@ -15,7 +16,7 @@ const under = (p: string, dir: string) => dir === '' || p === dir || p.startsWit
 const RULES = `${GRAPHTICA_DIR}/rules.yaml`;
 
 function relTo(root: string, abs: string): string {
-  const r = slash(root).replace(/\/+$/, '');
+  const r = trimTrailingSlashes(slash(root));
   const a = slash(abs);
   if (a === r) return '';
   return a.startsWith(r + '/') ? a.slice(r.length + 1) : path.posix.relative(r, a);
@@ -25,7 +26,7 @@ function relTo(root: string, abs: string): string {
 export function normalizeEvent(root: string, watchedDir: string, filename: string | Buffer | null): { path: string } | { rescan: string } {
   if (filename === null || filename === undefined) return { rescan: relTo(root, watchedDir) };
   const name = slash(typeof filename === 'string' ? filename : filename.toString('utf8'));
-  const abs = isAbs(name) ? name : `${slash(watchedDir).replace(/\/+$/, '')}/${name}`;
+  const abs = isAbs(name) ? name : `${trimTrailingSlashes(slash(watchedDir))}/${name}`;
   return { path: relTo(root, abs) };
 }
 

@@ -1,14 +1,23 @@
 import fs from 'node:fs/promises';
 import { readGitInfo } from './git.js';
 import path from 'node:path';
-import { byCodeUnit } from './format.js';
+import { byCodeUnit, trimTrailingSlashes } from './format.js';
 import type { FileRules } from './types.js';
 import {
   walk, startState, withGitignore, decideFile, MAX_FILE_BYTES,
   type RepoInfo, type WalkedFile, type WalkResult,
 } from './walker.js';
 
-const norm = (p: string): string => p.replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+$/, '');
+/** Root-relative `/` path: backslashes converted, a leading `./` and trailing slashes dropped (no backtracking regex). */
+function norm(raw: string): string {
+  let p = raw.replace(/\\/g, '/');
+  if (p.startsWith('./')) {
+    let i = 1;
+    while (p[i] === '/') i++;
+    p = p.slice(i);
+  }
+  return trimTrailingSlashes(p);
+}
 const under = (p: string, dir: string): boolean => dir === '' || p === dir || p.startsWith(dir + '/');
 const dirOf = (p: string): string => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 

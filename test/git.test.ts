@@ -91,3 +91,22 @@ describe('readBranch', () => {
     expect(lockPath(path.join('x', '.git'))).toBe(path.join('x', '.git', 'index.lock'));
   });
 });
+
+describe('helpers that replaced backtracking regexes (Sonar S8786)', () => {
+  it('trimTrailingSlashes drops only trailing slashes, in linear time', async () => {
+    const { trimTrailingSlashes } = await import('../src/core/format.js');
+    expect(trimTrailingSlashes('a/b///')).toBe('a/b');
+    expect(trimTrailingSlashes('/')).toBe('');
+    expect(trimTrailingSlashes('a/b')).toBe('a/b');
+    const evil = '/'.repeat(50_000) + 'x';
+    const t0 = performance.now();
+    expect(trimTrailingSlashes(evil)).toBe(evil);
+    expect(performance.now() - t0).toBeLessThan(50);
+  });
+
+  it('reads a gitdir line with CRLF and surrounding spaces', () => {
+    const d = tmpDir();
+    writeTree(d, { 'repo/.git/modules/sub/HEAD': 'ref: refs/heads/main\n', 'repo/sub/.git': '  gitdir:   ../.git/modules/sub  \r\n' });
+    expect(readGitInfo(path.join(d, 'repo', 'sub'))!.gitDir).toBe(path.join(d, 'repo', '.git', 'modules', 'sub'));
+  });
+});
