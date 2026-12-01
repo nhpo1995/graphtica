@@ -4,7 +4,7 @@
 
 **Goal:** Every MCP answer reflects the code on disk without the agent doing anything (lazy `auto` mode, optional `manual` mode with a warning line), linked git worktrees can never pollute or be answered from the main index, and Graphtica installs with `npx graphtica` / a Claude Code plugin / `graphtica setup claude|codex` without any install script.
 
-**Architecture:** The MCP server gets one `Refresher` per root. A `ChangeSource` (fs watcher + git `HEAD`/`index` watcher) only *records* changed paths and repos to rescan; before each tool call the refresher settles events, snapshots the sets, waits for `index.lock`, patches an in-memory `WorkspaceSnapshot` (stat only, no full walk) and runs `indexWorkspace` with that snapshot and `derived: 'lazy'` (no PageRank / CODEMAP). PageRank + CODEMAP run only on server start, the `status` tool, and CLI `index`/`map`. The walker learns git: it skips linked worktrees and reports repos for watching, locks and branch display.
+**Architecture:** The MCP server gets one `Refresher` per root. A `ChangeSource` (fs watcher + git `HEAD`/`index` watcher) only *records* changed paths and repos to rescan; before each tool call the refresher settles events, snapshots the sets, waits for `index.lock`, patches an in-memory `WorkspaceSnapshot` (stat only, no full walk) and runs `indexWorkspace` with that snapshot and `derived: 'lazy'` (no PageRank / CODEMAP). PageRank + CODEMAP run only on server start, the `status` tool, and CLI `index`/`map`. The walker learns git: it skips linked worktrees and reports repos for watching, locks and branch display. On every tool call the server works out the agent's folder (`cwd` argument → MCP roots → server start dir) and answers with the worktree message instead of the main checkout's map when that folder is a linked worktree. Which file names matter (source extensions, build files, build dirs, config files) comes from the plugins through one `FileRules` value, so core holds no Java/Spring file names outside `modules.ts`.
 
 **Tech Stack:** unchanged (TypeScript ESM, Node ≥ 22.13, `node:sqlite`, web-tree-sitter WASM, `@modelcontextprotocol/sdk`, vitest). No new runtime dependency.
 
@@ -23,8 +23,11 @@
   - `⚠ N files changed since last index (<repo>, …) — run \`graphtica index\``
   - `freshness: auto|manual   watch: ok|off|degraded (<reason>)`
   - `This folder is a git worktree of <repo>; the index at <root> describes another checkout. Graphtica support for worktrees is coming (P3b).`
+  - `session folder: <dir> (cwd|roots|server start)` — and when the client has no roots capability: `session folder: <dir> (client did not report roots)` (spec §6.7)
+- Every tool accepts an optional `cwd` argument (absolute path of the folder the agent works in).
+- MCP `instructions` stay ≤ 600 characters (A3: they are sent to the agent every session).
 - Timings: lock/busy wait ≤ 10 000 ms; event settle ≤ 200 ms total (defaults: 20 ms quiet window on linux/win32, 100 ms on darwin) **[call]**.
-- Perf targets on the synthetic 5,000-file / 10-service workspace: F3a (method-body edit) < 300 ms, F3b (framework-affecting edit) < 800 ms; report real numbers in the PR either way.
+- Perf targets on the synthetic 5,000-file / 10-service workspace: F3a (method-body edit **in a `@Service` class**, the common real edit) < 300 ms, F3b (framework-affecting edit) < 800 ms; report real numbers in the PR either way.
 - Output stays plain text, `path:line`, ≤ 30 lines via `truncate()`; stored paths relative to root with `/`.
 - Incremental must equal full: any change to what is stored gets an incremental-equals-full test (`incEqualsFull` in `test/review-fixes.test.ts`, `dumpConcepts()` in `test/helpers.ts`).
 - Package version `0.3.0` (`package.json` and `src/core/version.ts`). Never run `npm publish`.
@@ -45,7 +48,9 @@
 ```
 src/core/
   git.ts            NEW  .git dir/file parsing: repo kind, gitDir, commonDir, branch, lock path
-  walker.ts         MOD  shared dir/file decision fns; skip linked worktrees; WalkResult.repos; walk subtree
+  file-rules.ts     NEW  fileRules(): FileRules assembled from language + framework registries
+  session.ts        NEW  SessionFolder: per-call folder from cwd arg → MCP roots → start dir
+  walker.ts         MOD  shared dir/file decision fns; skip linked worktrees; WalkResult.repos; walk subtree; takes FileRules
   snapshot.ts       NEW  WorkspaceSnapshot: in-memory WalkResult patched by paths / subtree rescans
   pending.ts        NEW  diffAgainstIndex(): which candidate paths differ from the index (size/mtime → sha1; aux files)
   root.ts           MOD  resolveRoot(): WorktreeError when the start dir is inside a linked worktree
@@ -68,8 +73,8 @@ plugin/             NEW  .claude-plugin/plugin.json, .mcp.json, skills/graphtica
 .claude-plugin/marketplace.json NEW
 scripts/copy-assets.mjs MOD copy grammar wasm + license; scripts/gen-agent-files.mjs NEW
 bench/perf/         NEW  gen.ts, run.ts
-test/               NEW  git.test.ts, worktree.test.ts, snapshot.test.ts, pending.test.ts, refresher.test.ts,
-                         fs-source.test.ts, freshness-mcp.test.ts, setup.test.ts, package.test.ts, backlog-p3.test.ts
+test/               NEW  git.test.ts, worktree.test.ts, file-rules.test.ts, snapshot.test.ts, pending.test.ts, refresher.test.ts,
+                         fs-source.test.ts, freshness-mcp.test.ts, session.test.ts, setup.test.ts, package.test.ts, backlog-p3.test.ts
 ```
 
 ---
@@ -103,29 +108,48 @@ test/               NEW  git.test.ts, worktree.test.ts, snapshot.test.ts, pendin
 - [ ] **Step 4:** `npx vitest run test/git.test.ts` → PASS.
 - [ ] **Step 5:** Commit `feat(core): read git metadata without the git binary`.
 
-### Task 2: Worktree guard in the walker and root resolution
+### Task 2: File rules from plugins, worktree guard in the walker and root resolution
 
 **Files:**
-- Modify: `src/core/walker.ts`, `src/core/root.ts`, `src/mcp/server.ts:33-40`, `src/cli/main.ts` (error handling at the bottom)
-- Test: `test/worktree.test.ts`
+- Create: `src/core/file-rules.ts`
+- Modify: `src/core/types.ts` (`FileRules`, `LanguagePlugin`), `src/lang/java/index.ts`, `src/framework/config.ts`, `src/framework/registry.ts`, `src/core/walker.ts`, `src/core/indexer.ts:15,129,319`, `src/core/root.ts`, `src/mcp/server.ts:33-40`, `src/cli/main.ts` (error handling at the bottom)
+- Test: `test/file-rules.test.ts`, `test/worktree.test.ts`
 
 **Interfaces:**
 - Consumes: `readGitInfo` (Task 1).
 - Produces:
   ```ts
+  // types.ts
+  export interface FileRules {
+    extensions: string[];               // source extensions, lower-case, with dot
+    buildFiles: string[];               // basenames, e.g. pom.xml
+    buildDirs: Record<string, string>;  // build output dir → the only child descended into (generated sources)
+    configFiles: RegExp[];              // basenames of framework config files
+  }
+  export interface LanguagePlugin { /* existing fields */ buildFiles?: string[]; buildDirs?: Record<string, string> }
+  // framework/config.ts — moved out of walker.ts, Spring-specific
+  export const SPRING_CONFIG_FILE: RegExp;   // /^application(-[\w.-]+)?\.(ya?ml|properties)$/
+  // framework/registry.ts
+  export function frameworkConfigFiles(): RegExp[]; // [SPRING_CONFIG_FILE]
+  // file-rules.ts
+  export function fileRules(): FileRules;   // union over allLanguages + frameworkConfigFiles()
+  export function isConfigFile(rules: FileRules, basename: string): boolean;
   // walker.ts
   export interface RepoInfo { path: string; gitDir: string; kind: RepoKind } // path relative to root, '' for root
   export interface WalkResult { files: WalkedFile[]; skippedLarge: string[]; repos: RepoInfo[]; skippedWorktrees: string[]; bareConflicts: string[] }
-  export async function walk(root: string, extensions: string[], opts?: { under?: string }): Promise<WalkResult>;
+  export async function walk(root: string, rules: FileRules, opts?: { under?: string }): Promise<WalkResult>;
   // root.ts
   export class WorktreeError extends Error { constructor(worktree: string, repo: string, root: string) }
   export function resolveRoot(startDir: string): string; // throws NoRootError | WorktreeError
   ```
 - Walker rule (spec §5.4): when a directory contains `.git` and `readGitInfo` says `worktree`: if its `mainWorktree` is non-null → skip it (`skippedWorktrees`). If `mainWorktree` is null (bare): collect all such checkouts per `commonDir` first; exactly one under root → index it as the main checkout; several → skip all and add the commonDir to `bareConflicts` (A1: never pick by iteration order). Submodules and main repos are descended and listed in `repos`.
-- `resolveRoot`: walk up from `startDir`; if a directory with a `worktree` `.git` is passed **before** reaching the `.graphtica/` dir → `WorktreeError` with the exact message from Global Constraints (`<repo>` = `mainWorktree` or commonDir). `requireRoot` keeps its name and now delegates to `resolveRoot`; `findRoot` is unchanged (used by `resolveRoot`).
+- File rules (review S4: core must not grow more Java/Spring file names): `walker.ts` loses `CONFIG_FILE`, `BUILD_FILES` and `BUILD_DIRS`; the Java plugin declares `buildFiles: ['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts']` and `buildDirs: { target: 'generated-sources', build: 'generated' }`; `framework/config.ts` owns `SPRING_CONFIG_FILE` and uses it where it used `CONFIG_FILE`; the indexer's framework fingerprint uses `isConfigFile(fileRules(), …)`. Every consumer (walker, snapshot in Task 6, watcher in Task 8, pending in Task 5) takes the same `FileRules`; none compares file names itself. `discoverModules` (pom/gradle parsing in `modules.ts`) stays — moving it into a build-system plugin is a backlog item.
+- `resolveRoot`: walk up from `startDir`; on the first directory whose `.git` says `worktree`, look up the root from that worktree's `mainWorktree` (or commonDir's parent for bare) with `findRoot`: found → `WorktreeError` with the exact message from Global Constraints (`<repo>` = `mainWorktree` or commonDir); not found → `NoRootError`. This covers worktrees inside the root (`.claude/worktrees/x`) and outside it (`~/wt/x`), so the agent is never told to run `graphtica init` inside a worktree of an indexed repo. With no worktree on the way up → `findRoot` as today. `requireRoot` keeps its name and now delegates to `resolveRoot`; `findRoot` is unchanged.
 - Bare-conflict warning in `status`: `warning: several checkouts of <commonDir> under the root — none indexed; keep one checkout or open the session in it`. Persist via meta `bare_conflicts` written by the indexer.
 
 - [ ] **Step 1: Write failing tests** (fake `.git` layouts via `writeTree`, Java files in each checkout):
+  - `test/file-rules.test.ts`: `fileRules()` contains `.java`, `pom.xml`, `target`, and a regex matching `application-dev.yml`; `walk(root, customRules)` with `{extensions: ['.ts'], buildFiles: ['package.json'], buildDirs: {dist: 'generated'}, configFiles: [/^\.env$/]}` collects `package.json`, `.env`, `src/a.ts`, `dist/generated/g.ts` and skips `pom.xml`, `application.yml`, `dist/x.ts` (proves core has no built-in names); guard test: no file under `src/core/` except `modules.ts` contains `pom.xml`, `build.gradle`, `settings.gradle`, `generated-sources` or `application(` (read the sources as text).
+  - `resolveRoot(~tmp/wt-outside/src)` for a worktree outside the root whose main checkout is under an indexed root → `WorktreeError` naming that root.
   - `walk` skips `parent/order-service-task1/` (worktree of `parent/order-service`) and `parent/.claude/worktrees/x/` (worktree of the parent repo); `skippedWorktrees` lists both; files from `parent/order-service/` are present.
   - submodule `parent/lib/` (`.git` file → `.git/modules/lib`) is indexed and appears in `repos` with `kind:'submodule'`.
   - bare: one checkout → indexed; two checkouts of the same bare → neither indexed, `bareConflicts` has one entry.
@@ -134,8 +158,8 @@ test/               NEW  git.test.ts, worktree.test.ts, snapshot.test.ts, pendin
   - Incremental equals full after adding a worktree dir to an indexed workspace (worktree files never enter `files`).
 - [ ] **Step 2:** `npx vitest run test/worktree.test.ts` → FAIL.
 - [ ] **Step 3:** Implement. Extract the per-entry decisions of `visit()` into exported pure helpers `decideDir(relDir, name, matchers, generated)` / `decideFile(...)` so Task 6 can reuse them. Server and CLI catch `WorktreeError` exactly like `NoRootError`.
-- [ ] **Step 4:** `npx vitest run test/worktree.test.ts test/walker.test.ts test/root.test.ts test/mcp.test.ts` → PASS.
-- [ ] **Step 5:** Commit `fix(core): never index or answer from linked git worktrees`.
+- [ ] **Step 4:** `npm test` → PASS (the `walk` signature change touches the indexer and framework config).
+- [ ] **Step 5:** Commit `fix(core): plugin-declared file rules; never index or answer from linked git worktrees`.
 
 ### Task 3: Indexer — snapshot input, lazy derived data, concurrency-safe diff
 
@@ -210,11 +234,11 @@ test/               NEW  git.test.ts, worktree.test.ts, snapshot.test.ts, pendin
 - Test: `test/snapshot.test.ts`
 
 **Interfaces:**
-- Consumes: `walk(root, exts, {under})`, `decideDir` / `decideFile` (Task 2).
+- Consumes: `walk(root, rules, {under})`, `FileRules` / `fileRules()`, `decideDir` / `decideFile` (Task 2).
 - Produces:
   ```ts
   export class WorkspaceSnapshot {
-    static async create(root: string, extensions: string[]): Promise<WorkspaceSnapshot>;
+    static async create(root: string, rules: FileRules): Promise<WorkspaceSnapshot>;
     applyPaths(paths: string[]): Promise<void>;  // stat each path; file → upsert/remove by walker rules; dir → rescan(dir); missing dir → drop prefix
     rescan(dirRel: string): Promise<void>;       // re-walk the subtree ('' = everything), replacing its entries and repos
     result(): WalkResult;                        // sorted like walk()
@@ -294,7 +318,7 @@ test/               NEW  git.test.ts, worktree.test.ts, snapshot.test.ts, pendin
 - Test: `test/fs-source.test.ts` (integration; `{ timeout: 20000 }`)
 
 **Interfaces:**
-- Consumes: `ChangeSource`/`ChangeSink` (Task 7), `RepoInfo` (Task 2), `decideDir` (Task 2).
+- Consumes: `ChangeSource`/`ChangeSink` (Task 7), `RepoInfo`, `FileRules`, `decideDir` / `decideFile` (Task 2).
 - Produces: `export class FsChangeSource implements ChangeSource { constructor(opts?: { platform?: NodeJS.Platform }) }` and the pure helper `export function normalizeEvent(root: string, watchedDir: string, filename: string | Buffer | null): { path: string } | { rescan: string }`.
 - Rules (spec §5.1 step 2, "[call] watcher requirement"):
   - darwin/win32: one `fs.watch(root, {recursive: true})`; drop events under ignored dirs via the snapshot's decisions; drop `/.git/` paths (handled by git watchers).
@@ -352,6 +376,43 @@ test/               NEW  git.test.ts, worktree.test.ts, snapshot.test.ts, pendin
 - [ ] **Step 4:** `npm test` → PASS.
 - [ ] **Step 5:** Commit `feat(mcp): answer from a fresh index on every tool call`.
 
+### Task 9a: Session folder per tool call (`cwd` argument, MCP roots)
+
+Review S1 (`docs/superpowers/reviews/2026-12-01-p3-overall-review.md`): a subagent with `isolation: worktree`, or a session moved into a worktree, shares the server started at the main checkout. Without this task it gets the main checkout's map with no warning. P3a only **detects** this and answers with the worktree message; P3b (spec §6.7) answers from an overlay index instead.
+
+**Files:**
+- Create: `src/core/session.ts`
+- Modify: `src/mcp/server.ts` (every tool schema + `withStore`), `src/query/status.ts` (session line)
+- Test: `test/session.test.ts`, `test/freshness-mcp.test.ts`
+
+**Interfaces:**
+- Consumes: `resolveRoot`, `WorktreeError` (Task 2); `Map<root, Refresher>` (Task 9).
+- Produces:
+  ```ts
+  export type FolderSource = 'cwd' | 'roots' | 'server start';
+  export interface SessionFolder { dir: string; source: FolderSource; rootsSupported: boolean }
+  export class SessionTracker {
+    constructor(startDir: string, server: Server);   // Server = McpServer.server (low-level SDK server)
+    attach(): void;                                  // after connect: if the client declared `roots`, call listRoots() and subscribe to notifications/roots/list_changed
+    folder(cwdArg?: string): SessionFolder;          // cwd arg (relative → resolved against startDir) → first file:// root → startDir
+  }
+  export function sessionLine(f: SessionFolder): string; // exact strings from Global Constraints
+  ```
+- Every tool input schema gets `cwd: z.string().optional().describe('Absolute path of the folder you work in. Pass it when you work inside a git worktree, e.g. as a subagent.')`. `withStore` uses `resolveRoot(tracker.folder(args.cwd).dir)`: `WorktreeError` / `NoRootError` → message text (no refresher created); a different root than the start root → its refresher from the `Map` (created lazily as in Task 9).
+- Roots are cached; `list_changed` refreshes the cache asynchronously, and a tool call that arrives during the refresh awaits it (bounded by 2 s, then the old value is used). Several roots → the first one (spec §6.7).
+- `status` output starts with `sessionLine(...)`.
+
+- [ ] **Step 1: Failing tests** (InMemoryTransport; client created with `capabilities: { roots: { listChanged: true } }` and a `ListRootsRequestSchema` handler; fake `.git` layouts as in Task 2):
+  - server started at the root, client root = `file://<root>/order-service` → `find_symbol` answers normally; `status` first line `session folder: <…>/order-service (roots)`.
+  - client changes its root to the worktree `parent/order-service-task1` and sends `notifications/roots/list_changed` → the next `find_symbol` returns exactly the `WorktreeError` message.
+  - client without roots capability: `find_symbol` with `cwd` = the worktree → `WorktreeError` message; without `cwd` → normal answer; `status` line ends with `(client did not report roots)`.
+  - `cwd` wins over roots; relative `cwd` resolves against the start dir.
+  - `listTools()`: every tool's input schema has an optional `cwd` property.
+- [ ] **Step 2:** `npx vitest run test/session.test.ts test/freshness-mcp.test.ts` → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** `npm test` → PASS. Manually in Claude Code on this machine: start a subagent with `isolation: worktree` that calls `find_symbol` with and without `cwd`; note whether Claude Code sends roots / `list_changed`, and the result, in the PR (spec §6.7 asks for this).
+- [ ] **Step 5:** Commit `feat(mcp): detect a worktree session folder on every tool call`.
+
 ### Task 10: Perf harness and framework-stage cost
 
 **Files:**
@@ -360,7 +421,7 @@ test/               NEW  git.test.ts, worktree.test.ts, snapshot.test.ts, pendin
 - Test: `test/review-fixes.test.ts` (new incremental-equals-full cases), `test/framework-runtime.test.ts`
 
 **Interfaces:**
-- Produces: `generateWorkspace(dir: string, o: { services: number; filesPerService: number }): void` (Spring services with controllers, Feign clients, Kafka, plain DTO/util classes; deterministic); `run.ts` prints a markdown table: scenario | ms (median of 5) for: cold index, no-op `beforeTool`, method-body edit (F3a), add `@PostMapping` (F3b), edit `application.yml` (F3b), branch switch simulated by rewriting 200 files.
+- Produces: `generateWorkspace(dir: string, o: { services: number; filesPerService: number }): void` (Spring services with controllers, Feign clients, Kafka, plain DTO/util classes; deterministic); `run.ts` prints a markdown table: scenario | ms (median of 5) for: cold index, no-op `beforeTool`, method-body edit in a `@Service` class (**F3a**, the number compared with the target), method-body edit in a `@RestController` (informational), method-body edit in a plain util class (informational, shows the lever-3 skip), add `@PostMapping` (F3b), edit `application.yml` (F3b), branch switch simulated by rewriting 200 files. Review S2: most edited Spring files carry annotations, so the plain-class number alone would overstate F3a.
 - Framework-stage levers, in order; measure after each and stop when F3a/F3b are met:
   1. `Runner` built once per plugin per run, not per plugin × module.
   2. `resolveArg` memoizes the enclosing-type chain per `srcSymbolId` within one `runFrameworks` call.
@@ -370,7 +431,10 @@ test/               NEW  git.test.ts, worktree.test.ts, snapshot.test.ts, pendin
 - [ ] **Step 2: Failing tests** for lever 3: incremental-equals-full over `dumpConcepts()` for (a) body edit of a plain util class (skip taken — assert via a `runFrameworks` call counter), (b) body edit of a `@Service` class (not skipped), (c) adding a `KafkaTemplate.send` call to a plain class (not skipped), (d) deleting a controller.
 - [ ] **Step 3:** `npx vitest run test/review-fixes.test.ts` → FAIL (counter assertion).
 - [ ] **Step 4:** Implement levers 1–3.
-- [ ] **Step 5:** `npm test` → PASS; `npm run bench:perf` → record the final table. If F3a/F3b are missed, add a backlog item "re-point concept rows instead of recomputing" with the numbers.
+- [ ] **Step 5:** `npm test` → PASS; `npm run bench:perf` → record the final table. Then, with the numbers:
+  - `@Service` body edit ≥ 300 ms → backlog item "lever 4: when a changed file's framework projection (annotations, constants, refs with non-`java.*` `receiver_type` / `args_json`, keyed by FQN) is unchanged, re-point concept rows to the new symbol ids by FQN and shift their `line` instead of rerunning the framework stage; needs incremental-equals-full over `dumpConcepts()`".
+  - F3b missed → backlog item with the numbers.
+  - branch switch > 3 000 ms → backlog item "content-addressed parse cache keyed by sha1 (P3 spec §4.3 C)".
 - [ ] **Step 6:** Commit `perf: faster framework stage and skip it when inputs are unchanged`.
 
 ### Task 11: npm packaging without install scripts
@@ -399,7 +463,8 @@ test/               NEW  git.test.ts, worktree.test.ts, snapshot.test.ts, pendin
 
 **Files:**
 - Create: `src/agent/guidance.ts`, `scripts/gen-agent-files.mjs`, `plugin/.claude-plugin/plugin.json`, `plugin/.mcp.json`, `plugin/skills/graphtica/SKILL.md` (generated, committed), `.claude-plugin/marketplace.json`
-- Test: `test/setup.test.ts` (drift section)
+- Modify: `src/mcp/server.ts` (pass `instructions`)
+- Test: `test/setup.test.ts` (drift section), `test/mcp.test.ts` (instructions)
 
 **Interfaces:**
 - Produces:
@@ -407,15 +472,17 @@ test/               NEW  git.test.ts, worktree.test.ts, snapshot.test.ts, pendin
   export const GUIDANCE_BODY: string;            // markdown, the single source (spec §5.6)
   export function skillMarkdown(): string;        // frontmatter (name: graphtica, description) + GUIDANCE_BODY
   export function agentsBlock(): string;          // '<!-- graphtica:start -->\n' + short body + '\n<!-- graphtica:end -->'
+  export function serverInstructions(): string;   // ≤ 600 chars plain text, sent as MCP `instructions` at handshake
   ```
-- Guidance content (spec §5.5, §15): call `status` once at session start; read `CODEMAP.md`; use `endpoint` / `symbol_context` / `find_symbol` before reading files; `search scope=code` instead of grep for code; `impact` after editing; grep stays for text/config; Graphtica only reads code; in `auto` nothing to do to refresh; on a `⚠ … run graphtica index` line run `graphtica index` (or `npx graphtica@0.3.0 index`); a `⚠ index is updating` line means retry shortly; optional: delegate broad multi-tool exploration to a subagent.
+- `createMcpServer` passes `{ instructions: serverInstructions() }` as the `McpServer` options (review S3): an agent connected with only `claude mcp add` or a Codex `config.toml` entry — no plugin, no skill, no AGENTS.md block — still learns how to use the tools. Content, in this order: call `status` first, then read `CODEMAP.md`; use `find_symbol` / `endpoint` / `symbol_context` / `callers` before grep or reading files; `impact` after editing; pass `cwd` when working in a git worktree; a `⚠` first line means the answer may be outdated (manual mode: run `graphtica index`).
+- Guidance content (spec §5.5, §15): call `status` once at session start, **then** read `CODEMAP.md` (status refreshes it; never `@`-import `CODEMAP.md` from `CLAUDE.md` / `AGENTS.md`, since an import is read before the server has refreshed it); use `endpoint` / `symbol_context` / `find_symbol` before reading files; `search scope=code` instead of grep for code; `impact` after editing; grep stays for text/config; Graphtica only reads code; in `auto` nothing to do to refresh; on a `⚠ … run graphtica index` line run `graphtica index` (or `npx graphtica@0.3.0 index`); a `⚠ index is updating` line means retry shortly; when working in a git worktree pass `cwd` (Task 9a); when handing code work to a subagent, put the Graphtica rule in its prompt ("use the graphtica tools before grep/reading files; pass `cwd` if you work in a worktree") — idea taken from graphify's always-on block, review §6.3; optional: delegate broad multi-tool exploration to a subagent.
 - `.mcp.json`: `{"mcpServers":{"graphtica":{"command":"npx","args":["-y","graphtica@0.3.0","mcp"]}}}`. **Verify on Windows native** whether Claude Code needs `cmd /c` for `npx` (spec §5.5); if yes, pick a cross-platform form (e.g. `command: "node"` with a launcher in the plugin, or require a global install) and record the reason in the PR.
 - Manifests: follow the current Claude Code plugin/marketplace docs (check them; fields not invented). No `hooks/`.
 
-- [ ] **Step 1: Failing tests:** `plugin/skills/graphtica/SKILL.md` equals `skillMarkdown()` byte-for-byte (drift test); `.mcp.json` version equals `package.json` version; `plugin/hooks` does not exist; guidance contains `status`, `CODEMAP.md`, `search scope=code`, `impact`, `graphtica index`.
+- [ ] **Step 1: Failing tests:** `plugin/skills/graphtica/SKILL.md` equals `skillMarkdown()` byte-for-byte (drift test); `.mcp.json` version equals `package.json` version; `plugin/hooks` does not exist; guidance contains `status`, `CODEMAP.md`, `search scope=code`, `impact`, `graphtica index`, `cwd`, `subagent`; in `GUIDANCE_BODY` and `serverInstructions()` the first `status` comes before the first `CODEMAP.md`; `agentsBlock()` does not contain `@CODEMAP`; `serverInstructions().length <= 600`; in `test/mcp.test.ts`, `client.getInstructions()` equals `serverInstructions()`.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3:** Implement; `scripts/gen-agent-files.mjs` writes SKILL.md from the built `dist/agent/guidance.js` (run in `npm run build`).
-- [ ] **Step 4:** Run → PASS. Manually: `claude plugin` install from the local marketplace on this Windows machine, open a session in a copy of `spring-micro`, call `status`; note the result in the PR.
+- [ ] **Step 4:** Run → PASS. Manually: `claude plugin` install from the local marketplace on this Windows machine, open a session in a copy of `spring-micro`, call `status`; note the result in the PR. If Codex is available, check whether it shows the MCP `instructions` to the model and note it in the PR.
 - [ ] **Step 5:** Commit `feat(plugin): Claude Code plugin with the Graphtica skill`.
 
 ### Task 13: `graphtica setup claude|codex`
@@ -476,7 +543,7 @@ One failing test per item (backlog §1 "Minor review findings" 1–4), then the 
 - Modify: `docs/superpowers/specs/2026-11-30-graphtica-design.md` (§7.4, §13, §15 per P3 spec §9), `docs/backlog.md`, `CLAUDE.md` (MCP server line → refresher; P3a done), `README.md`
 
 - [ ] **Step 1:** Edit the base spec: §13 two modes + git watcher + no hooks + F3a/F3b, worktree → P3 spec; §15 plugin has no hooks; §7.4 linked-worktree rule.
-- [ ] **Step 2:** Backlog: delete the six "Minor review findings" and the "Performance — P3" section (replace with measured numbers and any leftover item from Task 10); add P3b items still open (overlay index, `cwd` tool param, roots).
+- [ ] **Step 2:** Backlog: delete the six "Minor review findings" and the "Performance — P3" section (replace with measured numbers and any leftover item from Task 10); add P3b items still open (overlay index; answering from the overlay when `cwd` / roots point at a worktree — detection already ships in Task 9a).
 - [ ] **Step 3:** Run the whole suite and build: `npx tsc --noEmit && npm test && npm run build` → all PASS.
-- [ ] **Step 4:** Manual end-to-end (spec §8.3, P3a part) on a scratch copy of `spring-micro` with `node dist/cli/index.js`: init → index → `mcp` via the plugin in Claude Code; edit a file and ask for `callers` → fresh; `git checkout` another branch → fresh; open a second session on the same root → no errors; create a worktree → worktree message. Record results in the PR.
+- [ ] **Step 4:** Manual end-to-end (spec §8.3, P3a part) on a scratch copy of `spring-micro` with `node dist/cli/index.js`: init → index → `mcp` via the plugin in Claude Code; edit a file and ask for `callers` → fresh; `git checkout` another branch → fresh; open a second session on the same root → no errors; create a worktree → worktree message, both when a session opens in it and when a subagent with `isolation: worktree` calls a tool. Record results in the PR.
 - [ ] **Step 5:** Commit `docs: P3a spec, backlog and README updates`; push `feat/p3a-freshness`; open the PR with the perf table and the Windows/plugin findings.

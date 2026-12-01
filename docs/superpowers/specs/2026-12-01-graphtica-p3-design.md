@@ -21,7 +21,7 @@ P1–P2 đã có index, resolver, Spring và MCP tools. Còn thiếu ba thứ đ
 - F1. Index phản ánh **working tree trên đĩa** (kể cả thay đổi chưa stage / chưa commit, file mới chưa track nhưng không bị gitignore). Trạng thái git (staged, committed) không ảnh hưởng.
 - F2. Mọi tool MCP trả lời theo code hiện tại: thay đổi xảy ra trước tool call được phản ánh trong câu trả lời, không cần agent gọi gì thêm.
 - F3. Cập nhật 1 file (từ lúc tool call bắt đầu cập nhật các file đã đổi tới lúc trả lời được) trên workspace tổng hợp ~5.000 file / 10 service (spec §13), tách hai mục tiêu **[call]**:
-  - F3a. Thay đổi **không** ảnh hưởng dữ liệu framework (sửa thân method): < 300 ms.
+  - F3a. Thay đổi **không** ảnh hưởng dữ liệu framework (sửa thân method): < 300 ms. Đo trên **class có annotation (`@Service`)**, vì đó là kiểu sửa phổ biến nhất trong code Spring (review 2026-12-01, S2).
   - F3b. Thay đổi ảnh hưởng framework (thêm annotation endpoint, sửa config): đo và báo số thật; mục tiêu ban đầu < 800 ms, chỉnh theo số đo.
 - F4. Đổi branch (hàng trăm file đổi cùng lúc) được xử lý đúng; không index trạng thái nửa chừng khi git đang ghi.
 - F5. Worktree: index chính không bao giờ chứa worktree; agent mở trong worktree không bao giờ nhận câu trả lời của branch khác; (P3b) agent mở trong worktree có bản đồ đúng của worktree đó cộng các service khác.
@@ -132,8 +132,8 @@ Lệnh CLI giữ nguyên ý nghĩa: `graphtica index` / `update <files…>` cậ
 - **Symbol mới không bị chìm:** symbol mới có `rank = 0`, `find_symbol` hiện sắp `ORDER BY s.rank DESC` → class agent vừa tạo có thể bị cắt sau 30 dòng. Sắp kết quả khớp tên chính xác trước, rồi mới theo rank **[call]**.
 - **Bỏ walk toàn bộ** khi cập nhật theo tool call (§5.1).
 - **Giảm chi phí framework stage** mà vẫn giữ "incremental = full" (backlog §2 "Recompute, don't patch"): builder chọn cách, ví dụ bỏ qua framework stage khi phần dữ liệu framework đọc (annotation, constant, ref có `receiver_type`/`args_json`, config) của các file bị ảnh hưởng không đổi, và xử lý các điểm nóng ghi trong backlog (`Runner` dựng lại theo plugin × module, `resolveArg` đi chuỗi cha mỗi call site). Mọi cách bỏ qua phải có test incremental-equals-full trên `dumpConcepts()`.
-- **Script đo** dưới `bench/perf/` **[call]**: sinh workspace tổng hợp ~5.000 file / 10 service (dựng lại probe đã mất, backlog §1), đo: cập nhật 1 file (thân method), cập nhật 1 file (thêm annotation endpoint), đổi branch giả lập (200 file), quét không đổi gì. In bảng markdown. Không chạy trong `npm test`.
-- Nếu sau các bước trên vẫn vượt F3a / F3b, báo số đo thật trong PR và ghi vào backlog; mục tiêu là **[call]** của spec gốc.
+- **Script đo** dưới `bench/perf/` **[call]**: sinh workspace tổng hợp ~5.000 file / 10 service (dựng lại probe đã mất, backlog §1), đo: cập nhật 1 file (thân method trong class `@Service` — số dùng cho F3a; thêm thân method trong `@RestController` và trong class thường để tham khảo), cập nhật 1 file (thêm annotation endpoint), đổi branch giả lập (200 file), quét không đổi gì. In bảng markdown. Không chạy trong `npm test`.
+- Nếu sau các bước trên vẫn vượt F3a / F3b, báo số đo thật trong PR và ghi vào backlog; mục tiêu là **[call]** của spec gốc. Hướng tiếp theo cho F3a nếu trượt: khi phần dữ liệu framework của file không đổi, gắn lại các dòng concept sang symbol id mới theo FQN và cập nhật số dòng thay vì chạy lại cả framework stage. Đổi branch quá 3 s → làm cache parse theo nội dung (§4.3 C).
 
 ### 5.3 Nhiều tiến trình cùng ghi
 
@@ -151,7 +151,8 @@ Lỗi đang tồn tại: `ALWAYS_SKIP` (`walker.ts:11`) không có `.claude`, v�
 
 - **Checkout chính của một repo** = working tree chính (thư mục có `.git` là thư mục). Bare repo (mọi checkout đều là linked worktree) **[call]**: nếu dưới root chỉ có một checkout của repo đó thì checkout ấy là checkout chính; nếu có nhiều thì không index checkout nào của repo đó và `status` cảnh báo kèm hướng dẫn (giữ A1: không chọn theo thứ tự duyệt).
 - **Walker** bỏ qua mọi linked worktree không phải checkout chính (trừ khi chính nó là thư mục đang được index như gốc của index phủ, P3b). Áp dụng cả với `.claude/worktrees/*` do Claude Code tạo.
-- **Tìm root:** khi đi ngược lên từ thư mục khởi động mà đi qua một linked worktree trước khi gặp `.graphtica/`, root đó **không** được dùng cho worktree. P3a: trả lỗi thân thiện (giống `NoRootError`) — `This folder is a git worktree of <repo>; the index at <root> describes another checkout. Graphtica support for worktrees is coming (P3b).` P3b thay bằng index phủ.
+- **Tìm root:** khi đi ngược lên từ thư mục khởi động mà đi qua một linked worktree trước khi gặp `.graphtica/`, root đó **không** được dùng cho worktree. Root được tìm từ checkout chính của repo (như §6.3 bước 1–2), nên worktree nằm ngoài thư mục cha (`~/wt/x`) cũng được nhận ra thay vì bị bảo chạy `graphtica init` trong worktree. P3a: trả lỗi thân thiện (giống `NoRootError`) — `This folder is a git worktree of <repo>; the index at <root> describes another checkout. Graphtica support for worktrees is coming (P3b).` P3b thay bằng index phủ.
+- **Kiểm tra ở mỗi tool call (review 2026-12-01, S1; người dùng duyệt):** subagent `isolation: worktree`, hoặc phiên được chuyển vào worktree giữa chừng, dùng chung MCP server khởi động ở checkout chính. Nếu chỉ kiểm tra lúc server khởi động, agent đó nhận bản đồ của checkout chính mà không được báo (A1). Vì vậy **phần nhận diện của §6.7 làm ngay trong P3a**: thư mục phiên được xác định ở mỗi tool call (tham số `cwd` → MCP roots → thư mục khởi động); nằm trong linked worktree → trả thông báo trên thay vì kết quả. P3b chỉ thay thông báo bằng câu trả lời từ index phủ.
 
 ### 5.5 Plugin Claude Code
 
@@ -160,6 +161,9 @@ Thư mục `plugin/` (spec §18):
 - `.mcp.json`: server `graphtica` chạy `npx -y graphtica@<phiên bản của plugin> mcp` **[call]** — không đòi cài global; ghim phiên bản để plugin và CLI khớp nhau. **Builder phải kiểm tra trên Windows native**: tài liệu Claude Code nêu server stdio dùng `npx` trên Windows cần bọc `cmd /c`, mà `.mcp.json` của plugin dùng chung mọi hệ điều hành. Nếu đúng, chọn cách chạy được trên cả ba nền tảng (vd launcher `node` trong plugin, hoặc yêu cầu cài global) và ghi lý do vào PR. Lần `npx -y` đầu tải gói có thể vượt timeout khởi động MCP — README ghi cách cài trước.
 - `skills/graphtica/SKILL.md` — skill **cho agent dùng Graphtica**, không phải skill phát triển repo này (backlog §3). Nội dung theo spec §15: gọi `status` một lần đầu phiên; đọc `CODEMAP.md`; dùng `endpoint` / `symbol_context` / `find_symbol` trước khi đọc file; `search scope=code` thay grep khi tìm trong code; `impact` sau khi sửa; grep vẫn dùng cho text / config. Không cần nhắc agent "cập nhật index" (§5.1 tự lo).
 - **Không có hook** (§4.2, người dùng chốt 2026-12-01). Plugin không có thư mục `hooks/`.
+- **`instructions` của MCP server** (review 2026-12-01, S3): server gửi một đoạn hướng dẫn ngắn (≤ 600 ký tự, lấy từ cùng nguồn với skill) lúc handshake. Agent chỉ nối bằng `claude mcp add` hay cấu hình Codex, không có plugin / skill / block AGENTS.md, vẫn biết cách dùng tool. Builder kiểm tra Codex có đưa `instructions` cho model không.
+- Thứ tự đầu phiên: gọi `status` **trước** (nó làm mới CODEMAP), **rồi** đọc `CODEMAP.md`. Block trong `AGENTS.md` / `CLAUDE.md` chỉ nhắc đường dẫn, không `@`-import CODEMAP, vì file import được nạp trước khi server kịp cập nhật.
+- Khi giao việc code cho subagent, agent chép quy tắc dùng Graphtica vào prompt của subagent (dùng tool trước grep / đọc file; truyền `cwd` khi làm trong worktree). Ý này mượn từ graphify (review §6.3).
 - Skill nói rõ: Graphtica chỉ đọc code, không sửa code; ở `auto` không cần làm gì để cập nhật; ở `manual`, thấy dòng ⚠ thì chạy `graphtica index` (hoặc `npx graphtica@<phiên bản> index`) trước khi tin kết quả. Skill có thể gợi ý giao câu hỏi khám phá rộng (nhiều tool call) cho subagent để giữ context agent chính gọn — tuỳ chọn, không bắt buộc.
 
 ### 5.6 `graphtica setup claude|codex`
@@ -198,6 +202,14 @@ repos:
 - Repo = thư mục có `.git` (thư mục hoặc file) dưới root, kể cả root. Branch đọc từ `.git/HEAD` (hoặc `gitdir` của worktree/submodule) — không gọi git binary; HEAD tách rời → in 7 ký tự commit.
 - "files changed since last index" lấy từ tập "đã đổi" của refresher (MCP) hoặc từ một lần walk stat (CLI). Ở `auto` thường là `up to date` vì tool call đã cập nhật.
 - Ghi nhớ branch tại lần index cuối (meta) để in thêm `(indexed on main)` khi branch hiện tại khác branch lúc index — giúp người dùng ở `manual` thấy ngay cần chạy `graphtica index` sau khi đổi branch.
+
+### 5.10 Tên file do plugin khai báo (review 2026-12-01, S4)
+
+Core đang ghi cứng tên file của Java/Spring: `CONFIG_FILE` (`application*.yml|properties`), `BUILD_FILES` (`pom.xml`, `build.gradle*`), `BUILD_DIRS` (`target`, `build`). P3a thêm watcher, snapshot và pending, tức là thêm nơi dùng các hằng số này. Muốn hỗ trợ framework hay ngôn ngữ khác thì phải sửa core nhiều chỗ.
+
+- **[call]** Một giá trị `FileRules` (extension nguồn, build file, thư mục build cùng thư mục con được index, mẫu file config) được ghép từ language plugin (Java khai báo pom/gradle, `target`/`build`) và framework registry (Spring khai báo `application*.yml|properties`). Walker, snapshot, watcher và pending đều nhận cùng giá trị này; không chỗ nào tự so tên file.
+- Test chặn: ngoài `src/core/modules.ts`, không file nào trong `src/core/` chứa tên file của Java/Spring.
+- Việc parse pom/gradle (`modules.ts`) chưa tách; tách thành "build-system plugin" là mục backlog.
 
 ---
 
@@ -256,7 +268,7 @@ Khi một lệnh / MCP server khởi động trong thư mục D:
 - Index phủ ghi `CODEMAP.md` vào `.graphtica/worktrees/<khoá>/`, không ghi vào W.
 - `status` ghi rõ: `worktree: <W> (branch …) overlay of <root>, mount <R>` và đường dẫn CODEMAP của index phủ. Skill dặn agent gọi `status` đầu phiên nên agent biết đọc CODEMAP nào.
 
-### 6.7 Chuyển vào worktree giữa phiên (người dùng chốt: làm trong P3b)
+### 6.7 Chuyển vào worktree giữa phiên (người dùng chốt: làm trong P3b; phần nhận diện làm sớm ở P3a, §5.4)
 
 Claude Code có thể chuyển một phiên đang chạy vào worktree (hoặc agent `cd` vào đó) mà không khởi động lại MCP server. Server không được tiếp tục trả lời theo checkout chính khi agent đã làm việc trong W.
 
@@ -297,7 +309,9 @@ Giữ quy tắc CLAUDE.md: TDD, test incremental-equals-full cho mọi thay đ�
 - Watcher thật (một test tích hợp ngắn, có timeout rộng): sửa / thêm / xoá file, tạo thư mục mới, xoá thư mục; file trong `target/`, `node_modules/`, file bị gitignore không gây cập nhật.
 - Đổi branch: dùng `git` thật trên bản sao fixture spring-micro, `checkout` qua lại → kết quả bằng index lại từ đầu (`dumpConcepts()` + symbols/refs); checkout quay lại → không parse lại file nào.
 - Hai tiến trình (hai store mở cùng DB) cùng xử lý một thay đổi → kết quả đúng, tiến trình thứ hai không parse lại.
-- Worktree: walker bỏ qua linked worktree, vẫn index submodule; mở trong worktree → thông báo §5.4.
+- Worktree: walker bỏ qua linked worktree, vẫn index submodule; mở trong worktree (trong hoặc ngoài thư mục cha) → thông báo §5.4; server khởi động ở root chính nhận `cwd` hoặc roots trỏ vào worktree → thông báo §5.4; client không có roots → `status` ghi `(client did not report roots)`.
+- `FileRules` (§5.10): walker với bộ luật tuỳ ý (vd `package.json`, `.env`) thu đúng file đó và không thu `pom.xml`; test chặn tên file Java/Spring trong `src/core/`.
+- MCP `instructions`: client nhận đúng đoạn hướng dẫn, ≤ 600 ký tự, `status` đứng trước `CODEMAP.md`.
 - Setup: chèn marker vào file có / không có marker, nội dung ngoài marker giữ nguyên byte-for-byte, không ghi khi chưa xác nhận.
 - Gói npm: `npm pack` + cài tarball vào thư mục tạm + chạy CLI; kiểm cây dependency của gói không có package nào `hasInstallScript`. Chạy thử plugin (`.mcp.json`) trên Windows native, macOS / Linux nếu có máy.
 - Hiệu năng: chạy `bench/perf/` và ghi số đo vào mô tả PR.
@@ -340,3 +354,4 @@ Cập nhật `2026-11-30-graphtica-design.md` trong PR P3a:
 2. **Watcher ở `manual`:** có — chỉ ghi nhớ tên file đổi để in cảnh báo (A1).
 3. **Hook:** bỏ hoàn toàn (§4.2).
 4. **Thêm:** watcher git (`HEAD` / `index`) làm lưới an toàn thay quét định kỳ (§4.1, §5.1).
+5. **Review tổng thể** ([`../reviews/2026-12-01-p3-overall-review.md`](../reviews/2026-12-01-p3-overall-review.md)): áp dụng S1 (§5.4), S2 (§2 F3a, §5.2), S3 (§5.5), S4 (§5.10). So sánh với graphify v8: giữ hướng hiện tại; mượn quy tắc chép hướng dẫn vào prompt subagent (§5.5); hook nhắc agent dùng tool để backlog, chờ số đo P4.
