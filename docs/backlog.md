@@ -8,34 +8,37 @@ Sources:
 
 ## 1. Deferred work
 
-### Performance — P3
+### Performance — after P3a
 
-The spec (§13) targets a one-file update in under 300 ms. Measured on a synthetic workspace of 5,040 files and 10 services, after the PR #4 fixes:
+Source: P3a PR (`bench/perf`, `npm run bench:perf`). Synthetic workspace of 5,000 files / 10 services, Windows, median of 5 tool calls:
 
-| Step | Time |
-|---|---|
-| `runFrameworks` | ~420 ms (was ~940 ms) |
-| One-file `update` | ~1,200 ms |
-| No-op refresh (walk only) | ~300 ms |
+| Scenario | Before P3a | After P3a |
+|---|---|---|
+| Cold index | 4,493 ms | 4,416 ms |
+| No-op tool call | — | 20 ms |
+| Method-body edit in a `@Service` class (F3a, target < 300 ms) | 511 ms | 280 ms |
+| Method-body edit in a plain util class | 582 ms | 341 ms |
+| Add `@PostMapping` (F3b, target < 800 ms) | 517 ms | 275 ms |
+| Edit `application.yml` (F3b) | 406 ms | 207 ms |
+| Branch switch, 200 files | 1,040 ms | 801 ms |
 
-The rest of the update time is the P1 pipeline, which runs on every change: resolve, `recomputeOverrides`, a full PageRank (`src/core/rank.ts`) and a CODEMAP rewrite.
+F3a meets its target with a thin margin. Next levers, in order:
+- **Skip the framework stage** when no touched file (old or new version) has framework inputs. The condition must cover everything plugins read: annotations, constants, `extends`/`implements` names (tags), imports outside `java.*` (plugin detection), calls whose receiver is a library type, and calls named `uri` on any receiver (WebClient/RestClient chains). Needs incremental-equals-full tests over `dumpConcepts()`.
+- **Re-point concept rows** to the new symbol ids by FQN and shift their `line` when a changed file's framework inputs are unchanged, instead of rerunning the stage. This helps `@Service` / `@RestController` body edits.
+- `resolveArg` memoizes the enclosing-type chain per call site (not needed so far).
+- A util class with many callers costs more (341 ms) because every caller is re-resolved.
+- Content-addressed parse cache keyed by sha1 (P3 spec §4.3 C): only if branch switches get slow (> 3 s).
 
-Ideas for P3, which brings `fs.watch` freshness anyway:
-- Debounce refreshes.
-- Skip PageRank and CODEMAP when only method bodies changed, or recompute them lazily (for example, when `status`/`map` runs or after N changes).
-- Rerun only the framework plugins whose inputs changed.
-- Remaining framework hot spots: `Runner` in `src/framework/engine.ts` rebuilds per plugin per module, and `resolveArg` walks the parent chain once per call site.
+### P3a leftovers
 
-Probe scripts that reproduce the numbers were in the session scratchpad and are not in the repo. Recreate a benchmark under `bench/` if needed (P4).
+- **Windows: plugin MCP command.** `plugin/.mcp.json` runs `npx -y graphtica@<version> mcp`. Claude Code docs do not say whether `npx` needs `cmd /c` on Windows, and it could not be tried before `npm publish`. After publishing, install the plugin on Windows and call `status`; if the server does not start, switch to a `node ${CLAUDE_PLUGIN_ROOT}/…` launcher.
+- **Claude Code and worktrees.** Claude Code answers MCP `roots/list` with the launch dir and `--add-dir` dirs; entering a worktree does not change them. A subagent with `isolation: worktree` therefore has to pass `cwd`, which the skill and the MCP instructions tell it to do. Check in a real session that subagents do.
+- **Codex:** check whether Codex shows the MCP `instructions` to the model.
 
-### Minor review findings from PR #4 — P3 or later
+### P3b — worktree overlay index (next PR)
 
-1. **Host case.** `serviceForUrl` (`src/framework/values.ts`) and the linker compare the host case-sensitively against `spring.application.name`. The host is lower-cased but the name is not, so `name: USER-SERVICE` never matches. Eureka ids are case-insensitive. Normalize both sides.
-2. **Test sources create fake concepts.** A `@SpringBootApplication` or `@RestController` under `src/test/java` creates a fake service or fake endpoints. Framework plugins should skip files whose path contains `/src/test/`. Root-module paths have no leading `/`: use `('/' + path).includes('/src/test/')`, as `config.ts` does.
-3. **Partly unknown channel names are joined.** `orders-{*}` is still joined producer ↔ consumer at full confidence; only the exact `{*}` is excluded. Exclude any name containing `{*}` in `endpoint.ts`, `impact.ts` and `service-map.ts`, or show those matches with `~`.
-4. **`.properties` vs `.yml` precedence.** In `src/framework/config.ts` it is alphabetical, so yml wins. In Spring Boot, `.properties` wins when both define a key.
-5. **`module_overview` hides ambiguity.** With `module`, it silently picks the shortest path when several modules share a name or service name (`src/query/module-overview.ts`). List the candidates instead.
-6. **CODEMAP fingerprint ignores config files.** `status` cannot report the map as stale after a config-only edit made outside an index run. Include config files (or `framework_fp`) in `fingerprint()` in `src/core/codemap.ts`.
+- Overlay index per worktree (P3 spec §6): created with `VACUUM INTO`, a walker with the worktree mounted, its own refresher and CODEMAP under `.graphtica/worktrees/<key>/`, cleanup, and paths relative to the worktree.
+- Answer from the overlay when `cwd` or MCP roots point into a worktree. Detection already ships in P3a: today such calls get the worktree message.
 
 ### From the P3 overall review (2026-12-01) — later
 
@@ -60,6 +63,16 @@ These shape behaviour; a new plan should not silently undo them.
   - With no service name, a link is made only to a unique endpoint in another module, at confidence 0.5 (spec §7.5).
   - A constant with several distinct values is unknown.
   - A call argument bound to a local variable or parameter is unknown, never the value of a same-named field.
+  - A Kafka join through a name with an unknown part (`orders-{*}`) is shown with `~`. The exact name `{*}` is never joined.
+  - `module_overview` with a name shared by several modules lists the candidates instead of picking one.
+- **Service names** compare case-insensitively when linking (Eureka ids are case-insensitive). Stored names keep their case.
+- **Test sources** (`/src/test/`) never create services, endpoints, remote calls, channels, entities or tags. The filter sits in the emit layer, so user rules get it too.
+- **Config precedence.** Within one profile, `.properties` wins over `.yml` (Spring Boot order).
+- **Freshness (P3a).**
+  - No background indexing. Watchers only record changes; the update runs before a tool call (`auto`) or never (`manual`, with a `⚠` line).
+  - PageRank and CODEMAP run only on server start, on the `status` tool and with CLI `index` / `map`.
+  - The CODEMAP fingerprint covers file hashes, `framework_fp` and `module_fp`.
+  - A linked git worktree is never indexed and never answered from the main index (worktree message instead).
 - **Service ownership.**
   - Concepts in a library module belong to the single service that depends on it, transitively through `module_deps`. If two or more services depend on it, they stay on the library module with no service.
   - A library without its own config reads the owning service's config.
@@ -79,5 +92,5 @@ These shape behaviour; a new plan should not silently undo them.
 
 ## 3. P3 reminders from the spec
 
-- **Agent skills.** P3 ships an agent-facing skill (`plugin/skills/graphtica/SKILL.md`) that teaches Claude/Codex how to use the MCP tools. It is not a development skill for this repo.
+- **Agent skills.** P3 ships an agent-facing skill (`plugin/skills/graphtica/SKILL.md`) that teaches Claude/Codex how to use the MCP tools. It is not a development skill for this repo. It is generated from `src/agent/guidance.ts` (with the AGENTS.md block and the MCP instructions); edit that file, not SKILL.md.
 - **Team files.** Never overwrite the team's `AGENTS.md` or `CLAUDE.md` in the user's workspace. Only edit between `<!-- graphtica:start -->` and `<!-- graphtica:end -->`, and only with consent (spec §15).
