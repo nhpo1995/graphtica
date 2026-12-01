@@ -125,7 +125,15 @@ program.command('setup').argument('<agent>', 'claude or codex').argument('[dir]'
       console.log(`\nNot written. Rerun with --write --yes to update ${file} without a prompt.`);
       return;
     }
-    fs.writeFileSync(file, upsertMarkedBlock(existing, agentsBlock()));
+    let next: string;
+    try {
+      next = upsertMarkedBlock(existing, agentsBlock());
+    } catch (e) {
+      process.stderr.write(`graphtica: ${file}: ${(e as Error).message}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    fs.writeFileSync(file, next);
     console.log(`\nUpdated ${file} (only the part between the graphtica markers).`);
   });
 

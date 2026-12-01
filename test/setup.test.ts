@@ -114,3 +114,35 @@ describe('graphtica setup CLI', () => {
     expect(fs.readFileSync(path.join(ws, 'AGENTS.md'), 'utf8')).toBe('# Team\n\n' + agentsBlock() + '\n');
   });
 });
+
+describe('upsertMarkedBlock never deletes team text (review M1)', () => {
+  const block = '<!-- graphtica:start -->\nnew\n<!-- graphtica:end -->';
+  it('refuses a start marker without an end marker', async () => {
+    const { upsertMarkedBlock } = await import('../src/cli/setup.js');
+    expect(() => upsertMarkedBlock('a\n<!-- graphtica:start -->\nteam text\n', block)).toThrow(/markers/);
+  });
+  it('refuses duplicated or reversed markers', async () => {
+    const { upsertMarkedBlock } = await import('../src/cli/setup.js');
+    expect(() => upsertMarkedBlock('<!-- graphtica:start -->\n<!-- graphtica:end -->\nteam\n<!-- graphtica:start -->\n<!-- graphtica:end -->\n', block)).toThrow(/markers/);
+    expect(() => upsertMarkedBlock('<!-- graphtica:end -->\nteam\n<!-- graphtica:start -->\n', block)).toThrow(/markers/);
+  });
+  it('ignores marker text quoted inside a line', async () => {
+    const { upsertMarkedBlock } = await import('../src/cli/setup.js');
+    const team = 'Docs mention `<!-- graphtica:start -->` and `<!-- graphtica:end -->` inline.\n';
+    expect(upsertMarkedBlock(team, block)).toBe(team + '\n' + block + '\n');
+  });
+  it('the CLI exits with an error and leaves the file untouched', { timeout: 30000 }, async () => {
+    const { spawnSync } = await import('node:child_process');
+    const { pathToFileURL } = await import('node:url');
+    const { tmpDir } = await import('./helpers.js');
+    const ws = tmpDir();
+    fs.mkdirSync(path.join(ws, '.graphtica'));
+    const before = '# Team\n<!-- graphtica:start -->\nkeep me\n';
+    fs.writeFileSync(path.join(ws, 'AGENTS.md'), before);
+    const tsx = pathToFileURL(path.join(repo, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href;
+    const r = spawnSync(process.execPath, ['--import', tsx, path.join(repo, 'src', 'cli', 'index.ts'), 'setup', 'codex', '--write', '--yes'], { cwd: ws, encoding: 'utf8' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('markers');
+    expect(fs.readFileSync(path.join(ws, 'AGENTS.md'), 'utf8')).toBe(before);
+  });
+});

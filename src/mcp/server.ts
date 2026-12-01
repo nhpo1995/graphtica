@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -33,6 +34,22 @@ export interface McpOptions {
   source?: () => ChangeSource;
 }
 
+/** Read-only check that a full index run committed (meta indexed_at), without writing or waiting on a writer. */
+function hasCompletedIndex(root: string): boolean {
+  if (!fs.existsSync(dbPath(root))) return false;
+  try {
+    const db = new DatabaseSync(dbPath(root), { readOnly: true });
+    try {
+      const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get() !== undefined;
+      return hasMeta && db.prepare("SELECT 1 FROM meta WHERE key = 'indexed_at'").get() !== undefined;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
 const KINDS = ['class', 'interface', 'enum', 'record', 'annotation', 'method', 'constructor', 'field'] as const;
 
 export function createMcpServer(startDir: string, opts: McpOptions = {}): McpServer {
@@ -60,7 +77,8 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
       if (e instanceof NoRootError || e instanceof WorktreeError) return { hint: e.message };
       throw e;
     }
-    if (!fs.existsSync(dbPath(root))) return { hint: `No index yet. Run \`graphtica index\` in ${root}.` };
+    // index.db exists as soon as a first `graphtica index` starts; it is usable only once that run committed
+    if (!hasCompletedIndex(root)) return { hint: `No index yet. Run \`graphtica index\` in ${root}.` };
     return { root };
   };
 

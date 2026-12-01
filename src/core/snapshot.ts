@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { readGitInfo } from './git.js';
 import path from 'node:path';
 import { byCodeUnit } from './format.js';
 import type { FileRules } from './types.js';
@@ -57,10 +58,23 @@ export class WorkspaceSnapshot {
         await this.rescan(dirOf(p));
         continue;
       }
+      if (this.inSkippedWorktree(p)) continue;
+      // a checkout boundary on the way that the snapshot has not seen yet (e.g. a worktree created inside the root):
+      // let a rescan of that folder classify it instead of adding its files one by one
+      const boundary = this.unseenCheckout(p);
+      if (boundary !== null) {
+        await this.rescan(boundary);
+        continue;
+      }
       let st;
       try {
         st = await fs.stat(path.join(this.root, p));
       } catch {
+        this.dropUnder(p);
+        continue;
+      }
+      // case-insensitive file systems stat 'Pkg' after a rename to 'pkg': keep only the name on disk
+      if (!(await this.exactName(dirOf(p), name))) {
         this.dropUnder(p);
         continue;
       }
@@ -70,10 +84,8 @@ export class WorkspaceSnapshot {
       }
       this.files.delete(p);
       this.large.delete(p);
-      if (!st.isFile() || this.inSkippedWorktree(p)) continue;
+      if (!st.isFile()) continue;
       const dir = dirOf(p);
-      // case-insensitive file systems stat `A.java` after a rename to `a.java`: keep only the name on disk
-      if (!(await this.exactName(dir, name))) continue;
       const state = await startState(this.root, dir, this.rules);
       if (state === null) continue;
       const matchers = await withGitignore(state.abs, state.rel, state.matchers);
@@ -94,6 +106,18 @@ export class WorkspaceSnapshot {
       skippedWorktrees: [...this.worktrees].sort(byCodeUnit),
       bareConflicts: [...this.bare],
     };
+  }
+
+  /** The nearest ancestor of p (not the root) holding a linked-worktree .git that the snapshot does not know yet. */
+  private unseenCheckout(p: string): string | null {
+    const parts = p.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const dir = parts.slice(0, i).join('/');
+      if (this.repos.has(dir)) continue;
+      const git = readGitInfo(path.join(this.root, dir));
+      if (git !== null && git.kind === 'worktree') return dir;
+    }
+    return null;
   }
 
   private async exactName(dir: string, name: string): Promise<boolean> {

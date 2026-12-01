@@ -7,17 +7,30 @@ const END = '<!-- graphtica:end -->';
 /**
  * Insert or update the marked block (P3 spec §5.6, spec §15). Text outside the markers is never touched:
  * no markers → the block is appended after one blank line; markers → only what lies between them is replaced.
- * The file's line ending (CRLF or LF) is kept.
+ * The file's line ending (CRLF or LF) is kept. Markers count only on a line of their own; a lone, duplicated or
+ * reversed marker throws instead of guessing which text to replace (team files must never lose text).
  */
 export function upsertMarkedBlock(existing: string | null, block: string): string {
   if (existing === null) return block + '\n';
   const eol = existing.includes('\r\n') ? '\r\n' : '\n';
   const b = block.replace(/\r?\n/g, eol);
-  const start = existing.indexOf(START);
-  const end = start === -1 ? -1 : existing.indexOf(END, start);
-  if (start !== -1 && end !== -1) return existing.slice(0, start) + b + existing.slice(end + END.length);
-  const sep = existing === '' ? '' : existing.endsWith(eol) ? eol : eol + eol;
-  return existing + sep + b + eol;
+  const starts: number[] = [];
+  const ends: number[] = []; // offset just after the END text
+  let offset = 0;
+  for (const line of existing.split('\n')) {
+    const t = line.replace(/\r$/, '').trim();
+    if (t === START) starts.push(offset);
+    if (t === END) ends.push(offset + line.indexOf(END) + END.length);
+    offset += line.length + 1;
+  }
+  if (starts.length === 0 && ends.length === 0) {
+    const sep = existing === '' ? '' : existing.endsWith(eol) ? eol : eol + eol;
+    return existing + sep + b + eol;
+  }
+  if (starts.length !== 1 || ends.length !== 1 || ends[0] < starts[0]) {
+    throw new Error(`the ${START} / ${END} markers are incomplete or duplicated; fix them by hand, then rerun`);
+  }
+  return existing.slice(0, starts[0]) + b + existing.slice(ends[0]);
 }
 
 /** What `graphtica setup claude|codex` prints. */

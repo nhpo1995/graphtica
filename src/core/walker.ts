@@ -14,7 +14,7 @@ export interface WalkResult {
   files: WalkedFile[];
   skippedLarge: string[];
   repos: RepoInfo[];
-  /** linked worktrees that were not indexed (P3 spec §5.4) */
+  /** linked worktrees that were not indexed, including every checkout of a conflicting bare repo (P3 spec §5.4) */
   skippedWorktrees: string[];
   /** bare repositories with several checkouts under the root: none of them indexed (absolute, `/`) */
   bareConflicts: string[];
@@ -151,6 +151,8 @@ export async function walk(root: string, rules: FileRules, opts: { under?: strin
   for (const [commonDir, list] of bare) {
     if (list.length > 1) {
       bareConflicts.push(commonDir);
+      // none of them is indexed: later updates must skip them like any other linked worktree
+      for (const c of list) skippedWorktrees.push(c.rel);
       continue;
     }
     const only = list[0];

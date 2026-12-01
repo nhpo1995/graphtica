@@ -183,3 +183,17 @@ describe('cli status', () => {
     void tmpDir;
   });
 });
+
+describe('mcp before the first index finished (review I6)', () => {
+  it('an index.db without a completed index still gets the hint', async () => {
+    const { openStore } = await import('../src/core/store/store.js');
+    const { dbPath } = await import('../src/core/root.js');
+    const root = copyFixture('java-basic');
+    initRoot(root);
+    openStore(dbPath(root)).close(); // schema only, as a CLI index creates it before its first commit
+    const c = await connect(root, { source: () => new FakeSource() });
+    expect(text(await c.callTool({ name: 'find_symbol', arguments: { query: 'UserRepository' } }))).toContain('graphtica index');
+    await indexWorkspace(root);
+    expect(text(await c.callTool({ name: 'find_symbol', arguments: { query: 'UserRepository' } }))).toContain('UserRepository.java:');
+  });
+});

@@ -135,3 +135,44 @@ describe('WorkspaceSnapshot on case-insensitive file systems', () => {
     expect(snap.result().files.filter((f) => f.path.toLowerCase() === 'svc/src/main/java/a/a.java').map((f) => f.path)).toEqual(['svc/src/main/java/a/a.java']);
   });
 });
+
+describe('WorkspaceSnapshot review fixes', () => {
+  it.runIf(process.platform === 'win32' || process.platform === 'darwin')('a case-only folder rename keeps only the new spelling (I4)', async () => {
+    const root = workspace();
+    const snap = await WorkspaceSnapshot.create(root, fileRules());
+    fs.renameSync(path.join(root, 'svc/src/main/java/b'), path.join(root, 'svc/src/main/java/B'));
+    await snap.applyPaths(['svc/src/main/java/b', 'svc/src/main/java/B']);
+    await expectMatchesWalk(root, snap);
+  });
+
+  it('never indexes checkouts of a bare repo that has several of them (I5)', async () => {
+    const root = tmpDir();
+    writeTree(root, {
+      'repo.git/HEAD': 'ref: refs/heads/main\n',
+      'repo.git/worktrees/a/commondir': '../..\n',
+      'repo.git/worktrees/b/commondir': '../..\n',
+      'a/.git': 'gitdir: ../repo.git/worktrees/a\n',
+      'a/src/A.java': cls('p', 'A'),
+      'b/.git': 'gitdir: ../repo.git/worktrees/b\n',
+      'b/src/A.java': cls('p', 'A'),
+    });
+    const snap = await WorkspaceSnapshot.create(root, fileRules());
+    fs.appendFileSync(path.join(root, 'a/src/A.java'), '// x\n');
+    await snap.applyPaths(['a/src/A.java']);
+    await snap.rescan('b/src');
+    await expectMatchesWalk(root, snap);
+    expect(snap.result().files).toEqual([]);
+  });
+
+  it('files of a worktree reported before its folder are not indexed (M2)', async () => {
+    const root = workspace();
+    const snap = await WorkspaceSnapshot.create(root, fileRules());
+    writeTree(root, {
+      '.git/worktrees/x/commondir': '../..\n',
+      '.claude/worktrees/x/.git': 'gitdir: ../../../.git/worktrees/x\n',
+      '.claude/worktrees/x/svc/src/main/java/a/A.java': cls('a', 'A'),
+    });
+    await snap.applyPaths(['.claude/worktrees/x/svc/src/main/java/a/A.java']);
+    await expectMatchesWalk(root, snap);
+  });
+});

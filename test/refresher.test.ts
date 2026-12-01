@@ -198,3 +198,32 @@ describe('readFreshnessConfig', () => {
     expect(readFreshnessConfig(root)).toBeNull();
   });
 });
+
+describe('Refresher startup catch-up (review I1, I2)', () => {
+  it('manual: changes made while the server was down are reported on the first call', async () => {
+    const root = copyFixture('java-basic');
+    initRoot(root);
+    await indexWorkspace(root);
+    addMethod(root);
+    const r = new Refresher(root, { mode: 'manual', source: new FakeSource(), quietMs: 20 });
+    r.start();
+    expect(await r.beforeTool()).toEqual(['⚠ 1 files changed since last index ((root)) — run `graphtica index`']);
+  });
+
+  it('auto: a startup index that fails keeps the backlog for the next call', { timeout: 30000 }, async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const root = copyFixture('java-basic');
+    initRoot(root);
+    await indexWorkspace(root);
+    addMethod(root);
+    const locker = new DatabaseSync(dbPath(root));
+    locker.exec('BEGIN IMMEDIATE');
+    const r = new Refresher(root, { mode: 'auto', source: new FakeSource(), quietMs: 20, maxWaitMs: 300 });
+    r.start();
+    expect((await r.beforeTool())[0]).toContain('index is updating');
+    locker.exec('COMMIT');
+    locker.close();
+    expect(await r.beforeTool()).toEqual([]);
+    expect(find(root, 'countAll')).toContain('#countAll()');
+  });
+});

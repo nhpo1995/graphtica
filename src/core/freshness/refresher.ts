@@ -77,8 +77,17 @@ export class Refresher {
       await this.opts.source.start(this.root, [], this.sink);
       this.snapshot = await WorkspaceSnapshot.create(this.root, fileRules());
       this.opts.source.updateRepos(this.snapshot.result().repos);
-      if (this.opts.mode === 'auto') {
-        await indexWorkspace(this.root, { walked: this.snapshot.result(), profile: this.opts.profile });
+      if (this.opts.mode === 'manual') {
+        // changes made while the server was down: the first call diffs the whole workspace (spec §5.1 step 1)
+        this.rescans.add('');
+        return;
+      }
+      try {
+        await indexWorkspace(this.root, { walked: this.snapshot.result(), profile: this.opts.profile, deadline: this.now() + this.maxWaitMs });
+      } catch (e) {
+        // keep the catch-up for the next tool call instead of losing it (A1)
+        this.rescans.add('');
+        throw e;
       }
     })().catch((e) => {
       process.stderr.write(`graphtica: startup refresh failed: ${(e as Error).message}\n`);

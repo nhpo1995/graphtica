@@ -114,10 +114,29 @@ export class FsChangeSource implements ChangeSource {
     }
   }
 
+  /**
+   * Watch one directory (or the whole root, recursively). An existing watcher for the same path is replaced:
+   * on Linux a deleted directory's inotify watch dies without an error, so a recreated directory needs a new one.
+   */
   private watchTree(abs: string, recursive: boolean): void {
-    if (this.treeWatchers.has(abs)) return;
+    this.treeWatchers.get(abs)?.close();
+    this.treeWatchers.delete(abs);
     const w = this.tryWatch(abs, recursive, (ev, name) => void this.onEvent(abs, ev, name));
     if (w) this.treeWatchers.set(abs, w);
+  }
+
+  /** Close the watchers of a directory that is gone, and of everything below it. */
+  private unwatchUnder(abs: string): void {
+    for (const [dir, w] of [...this.treeWatchers]) {
+      if (dir === abs || dir.startsWith(abs + path.sep)) {
+        w.close();
+        this.treeWatchers.delete(dir);
+      }
+    }
+  }
+
+  private get perDirectory(): boolean {
+    return !(this.platform === 'darwin' || this.platform === 'win32');
   }
 
   /** linux: watch `rel` and every directory below it that the walker would enter */
@@ -131,14 +150,24 @@ export class FsChangeSource implements ChangeSource {
     } catch {
       return;
     }
-    if (rel !== '' && entries.some((e) => e.name === '.git') && readGitInfo(abs)?.kind === 'worktree') return;
+    // a linked worktree of a main checkout is never indexed; a bare repo's checkouts are (the walker decides conflicts)
+    if (rel !== '' && entries.some((e) => e.name === '.git')) {
+      const git = readGitInfo(abs);
+      if (git?.kind === 'worktree' && git.mainWorktree !== null) return;
+    }
     this.watchTree(abs, false);
     for (const e of entries) {
       if (!e.isDirectory()) continue;
       const d = decideDir(rel, e.name, state.matchers, state.generated, this.rules);
       if (d.kind === 'skip') continue;
       const child = rel === '' ? e.name : `${rel}/${e.name}`;
-      await this.watchDirsUnder(d.kind === 'build' ? `${child}/${d.child}` : child);
+      if (d.kind === 'build') {
+        // watch the build dir itself too: its generated child may be created later (annotation processors)
+        this.watchTree(path.join(this.root, child), false);
+        await this.watchDirsUnder(`${child}/${d.child}`);
+      } else {
+        await this.watchDirsUnder(child);
+      }
     }
   }
 
@@ -175,16 +204,31 @@ export class FsChangeSource implements ChangeSource {
       return;
     }
     const parts = rel.split('/');
-    if (parts.some((s) => ALWAYS_SKIP.has(s))) return;
     const base = parts[parts.length - 1];
+    if (parts.slice(0, -1).some((s) => ALWAYS_SKIP.has(s))) return;
+    // a .git file or dir appearing / vanishing changes what the folder is (repo, worktree): the snapshot re-classifies it
+    if (base === '.git') {
+      sink.path(rel);
+      return;
+    }
+    if (ALWAYS_SKIP.has(base)) return;
     if (base === '.gitignore') {
       this.dirCache.clear();
       sink.path(rel);
+      if (this.perDirectory) await this.watchDirsUnder(dirOf(rel));
       return;
     }
     const dir = dirOf(rel);
     const state = await this.dirState(dir);
-    if (state === null) return;
+    if (state === null) {
+      // the generated child of a build output dir appearing inside that (watched) dir
+      const build = await this.buildChildOf(dir, base);
+      if (build) {
+        sink.path(rel);
+        if (this.perDirectory) await this.watchDirsUnder(rel);
+      }
+      return;
+    }
     if (decideFile(rel, base, state.matchers, state.generated, this.rules)) {
       sink.path(rel);
       return;
@@ -198,12 +242,27 @@ export class FsChangeSource implements ChangeSource {
     }
     if (isDir === false) return;
     if (isDir === true && ev === 'change') return; // a directory's own mtime: its files report themselves
-    if (isDir === null && path.extname(base) !== '') return;
+    // gone: it may have been a directory (names like svc.v2 included); dropping a path that held nothing is free
     const d = decideDir(dir, base, state.matchers, state.generated, this.rules);
     if (d.kind === 'skip') return;
     sink.path(rel);
-    if (isDir && !(this.platform === 'darwin' || this.platform === 'win32')) {
-      await this.watchDirsUnder(d.kind === 'build' ? `${rel}/${d.child}` : rel);
+    if (!this.perDirectory) return;
+    if (isDir === null) {
+      this.unwatchUnder(path.join(this.root, rel));
+    } else if (d.kind === 'build') {
+      this.watchTree(path.join(this.root, rel), false);
+      await this.watchDirsUnder(`${rel}/${d.child}`);
+    } else {
+      await this.watchDirsUnder(rel);
     }
+  }
+
+  /** true when `dir` is a build output dir the walker reaches and `name` is its generated child */
+  private async buildChildOf(dir: string, name: string): Promise<boolean> {
+    if (dir === '') return false;
+    const parent = await this.dirState(dirOf(dir));
+    if (parent === null) return false;
+    const d = decideDir(dirOf(dir), dir.slice(dir.lastIndexOf('/') + 1), parent.matchers, parent.generated, this.rules);
+    return d.kind === 'build' && d.child === name;
   }
 }
