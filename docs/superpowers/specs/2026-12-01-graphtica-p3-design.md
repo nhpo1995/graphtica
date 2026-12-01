@@ -355,3 +355,9 @@ Cập nhật `2026-11-30-graphtica-design.md` trong PR P3a:
 3. **Hook:** bỏ hoàn toàn (§4.2).
 4. **Thêm:** watcher git (`HEAD` / `index`) làm lưới an toàn thay quét định kỳ (§4.1, §5.1).
 5. **Review tổng thể** ([`../reviews/2026-12-01-p3-overall-review.md`](../reviews/2026-12-01-p3-overall-review.md)): áp dụng S1 (§5.4), S2 (§2 F3a, §5.2), S3 (§5.5), S4 (§5.10). So sánh với graphify v8: giữ hướng hiện tại; mượn quy tắc chép hướng dẫn vào prompt subagent (§5.5); hook nhắc agent dùng tool để backlog, chờ số đo P4.
+6. **Chỉ cập nhật theo git (cách của graphify) — không làm.** Đã cân nhắc lại sau khi so sánh với graphify: giữ `auto` làm mặc định, không thêm chế độ `git`. Lý do:
+   - số lần cập nhật bằng số lần agent chuyển từ "sửa" sang "hỏi", không phải số tool call; tool call không có thay đổi chỉ tốn ~20 ms;
+   - map đứng yên trong lúc code làm lệch số dòng, không thấy code vừa viết, và trả lời thiếu cho `impact` sau khi sửa (A1);
+   - graphify cũng phải dặn agent tự chạy `graphify update .` sau khi sửa.
+   
+   Quyết định cuối dựa vào số đo F3a của Task 10.
