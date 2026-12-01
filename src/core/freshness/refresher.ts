@@ -26,6 +26,8 @@ export interface RefresherOptions {
 }
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** an index.lock older than this was left by a crashed git: ignore it instead of waiting on every call */
+const STALE_LOCK_MS = 60_000;
 const under = (p: string, dir: string) => dir === '' || p === dir || p.startsWith(dir + '/');
 
 export const updatingLine = (n: number) => `⚠ index is updating (${n} files pending) — results may be outdated`;
@@ -45,6 +47,8 @@ export class Refresher {
   private lastEventAt = 0;
   private snapshot: WorkspaceSnapshot | null = null;
   private ready: Promise<void> = Promise.resolve();
+  private sourceStarted = false;
+  private booting = false;
   private queue: Promise<unknown> = Promise.resolve();
   private manualPending: PendingChange[] = [];
   private readonly quietMs: number;
@@ -74,8 +78,17 @@ export class Refresher {
 
   /** Background init: watch first (so nothing is missed), snapshot, then in `auto` one incremental index. */
   start(): void {
-    this.ready = (async () => {
-      await this.opts.source.start(this.root, [], this.sink);
+    this.ready = this.boot();
+  }
+
+  /** Startup work; when the snapshot fails it is retried by the next tool call (see refresh). */
+  private async boot(): Promise<void> {
+    this.booting = true;
+    try {
+      if (!this.sourceStarted) {
+        await this.opts.source.start(this.root, [], this.sink);
+        this.sourceStarted = true;
+      }
       this.snapshot = await WorkspaceSnapshot.create(this.root, fileRules());
       this.opts.source.updateRepos(this.snapshot.result().repos);
       if (this.opts.mode === 'manual') {
@@ -90,9 +103,11 @@ export class Refresher {
         this.rescans.add('');
         throw e;
       }
-    })().catch((e) => {
+    } catch (e) {
       process.stderr.write(`graphtica: startup refresh failed: ${(e as Error).message}\n`);
-    });
+    } finally {
+      this.booting = false;
+    }
   }
 
   /** Warning lines to put before a tool's answer; [] = the index matches the disk. */
@@ -142,8 +157,11 @@ export class Refresher {
 
   private async refresh(full: boolean): Promise<string[]> {
     const t0 = this.now();
+    // startup ended without a snapshot (it failed): retry it now
+    if (this.snapshot === null && !this.booting) this.ready = this.boot();
     const started = await Promise.race([this.ready.then(() => true), this.sleep(this.maxWaitMs).then(() => false)]);
-    if (!started || this.snapshot === null) return [updatingLine(this.paths.size)];
+    // manual mode never updates: while starting up it has nothing to report yet
+    if (!started || this.snapshot === null) return this.opts.mode === 'manual' ? [] : [updatingLine(this.paths.size)];
     await this.settle();
     if (full || this.opts.source.state().kind !== 'ok') this.rescans.add('');
     return this.opts.mode === 'auto' ? this.update(t0) : this.report();
@@ -210,7 +228,8 @@ export class Refresher {
     else for (const d of rescans) await snap.rescan(d);
     await snap.applyPaths(paths);
     const repos = snap.result().repos;
-    if (JSON.stringify(repos) !== before) this.opts.source.updateRepos(repos);
+    // after a rescan too: it may follow a git watcher error, and updateRepos recreates lost watchers
+    if (rescans.size > 0 || JSON.stringify(repos) !== before) this.opts.source.updateRepos(repos);
   }
 
   /** git is rewriting the working tree of a touched repo: wait until its index.lock is gone. */
@@ -222,11 +241,19 @@ export class Refresher {
       for (const r of repos) if (under(t, r.path) || under(r.path, t)) relevant.add(r);
     }
     const locks = [...relevant].map((r) => lockPath(r.gitDir));
-    while (locks.some((l) => fs.existsSync(l))) {
+    while (locks.some((l) => this.isLiveLock(l))) {
       if (this.now() >= deadline) return false;
       await this.sleep(50);
     }
     return true;
+  }
+
+  private isLiveLock(lock: string): boolean {
+    try {
+      return this.now() - fs.statSync(lock).mtimeMs < STALE_LOCK_MS;
+    } catch {
+      return false;
+    }
   }
 
   private repoOf(p: string): string {

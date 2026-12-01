@@ -34,13 +34,7 @@ F3a meets its target with a thin margin. Next levers, in order:
 - **Windows: plugin MCP command.** `plugin/.mcp.json` runs `npx -y graphtica@<version> mcp`. Claude Code docs do not say whether `npx` needs `cmd /c` on Windows, and it could not be tried before `npm publish`. After publishing, install the plugin on Windows and call `status`; if the server does not start, switch to a `node ${CLAUDE_PLUGIN_ROOT}/…` launcher.
 - **Claude Code and worktrees.** Claude Code answers MCP `roots/list` with the launch dir and `--add-dir` dirs; entering a worktree does not change them. A subagent with `isolation: worktree` therefore has to pass `cwd`, which the skill and the MCP instructions tell it to do. Check in a real session that subagents do.
 - **Codex:** check whether Codex shows the MCP `instructions` to the model.
-- **Minor findings from the P3a final review** (deferred):
-  - A stale `index.lock` left by a crashed git costs the full 10 s wait on every tool call. Ignore locks older than about a minute.
-  - Two meta writes (`root_name` before the transaction, `derived_dirty` after it) sit outside the busy-retry loop. CLI `index` has no deadline, so it fails with "database is locked" while a server runs a long update.
-  - A git watcher that errors is never recreated: the error handler clears `treeWatchers`, not `gitWatchers`.
-  - macOS (unverified): an FSEvents "must scan subdirs" event may arrive as a `change` on a directory and be dropped. Turn it into a rescan of that directory.
-  - In manual mode, a call that arrives during startup says "index is updating", although manual mode never updates.
-  - If `WorkspaceSnapshot.create` fails at startup, every call answers "index is updating" and nothing retries. Retry the snapshot on the next call.
+- **Minor finding from the P3a final review** (deferred; the other minors were fixed in `fix/p3a-deferred-minors`):
   - `openStore` deletes the DB on a schema-version mismatch. A plugin pinned to one version and a global CLI of another version would delete each other's index. Decide before P3b / publishing (refuse instead of delete, or one DB per schema).
 
 ### P3b — worktree overlay index (next PR)

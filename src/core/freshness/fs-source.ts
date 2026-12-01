@@ -105,7 +105,9 @@ export class FsChangeSource implements ChangeSource {
         this.sink?.rescan(under(rel, '.git') ? '' : this.repoOf(rel));
         if (e.code !== 'ENOENT' && e.code !== 'EPERM') this.st = { kind: 'degraded', reason: e.code ?? 'watch error' };
         w.close();
-        this.treeWatchers.delete(abs);
+        // drop it from whichever map holds it, so updateRepos / watchTree create a new one
+        if (this.treeWatchers.get(abs) === w) this.treeWatchers.delete(abs);
+        if (this.gitWatchers.get(abs) === w) this.gitWatchers.delete(abs);
       });
       return w;
     } catch (e) {
@@ -242,7 +244,11 @@ export class FsChangeSource implements ChangeSource {
       isDir = null; // gone: report it if it could have been a directory we indexed
     }
     if (isDir === false) return;
-    if (isDir === true && ev === 'change') return; // a directory's own mtime: its files report themselves
+    if (isDir === true && ev === 'change') {
+      // macOS: FSEvents "must scan subdirs" arrives as a change on the directory; elsewhere it is the dir's own mtime
+      if (this.platform === 'darwin') sink.rescan(rel);
+      return;
+    }
     // gone: it may have been a directory (names like svc.v2 included); dropping a path that held nothing is free
     const d = decideDir(dir, base, state.matchers, state.generated, this.rules);
     if (d.kind === 'skip') return;
