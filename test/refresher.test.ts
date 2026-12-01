@@ -4,32 +4,13 @@ import path from 'node:path';
 import { Refresher } from '../src/core/freshness/refresher.js';
 import { NoWatchSource, type ChangeSink, type ChangeSource, type WatchState } from '../src/core/freshness/source.js';
 import { readFreshnessConfig } from '../src/core/freshness/config.js';
-import type { RepoInfo } from '../src/core/walker.js';
 import { indexWorkspace } from '../src/core/indexer.js';
 import { initRoot, dbPath } from '../src/core/root.js';
 import { openStore } from '../src/core/store/store.js';
-import { findSymbol } from '../src/query/find-symbol.js';
 import { javaPlugin } from '../src/lang/java/index.js';
 import { copyFixture } from './helpers.js';
+import { APP, REPO, FakeSource, addMethod, findIn as find } from './freshness-helpers.js';
 
-const APP = 'app/src/main/java/com/acme/app';
-const REPO = `${APP}/UserRepository.java`;
-
-class FakeSource implements ChangeSource {
-  sink: ChangeSink | null = null;
-  repos: RepoInfo[] = [];
-  async start(_root: string, repos: RepoInfo[], sink: ChangeSink): Promise<void> {
-    this.sink = sink;
-    this.repos = repos;
-  }
-  updateRepos(repos: RepoInfo[]): void {
-    this.repos = repos;
-  }
-  stop(): void {}
-  state(): WatchState {
-    return { kind: 'ok' };
-  }
-}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -45,20 +26,6 @@ async function setup(mode: 'auto' | 'manual' = 'auto', opts: { git?: boolean; ma
   const r = new Refresher(root, { mode, source, quietMs: 20, maxWaitMs: opts.maxWaitMs ?? 2000 });
   r.start();
   return { root, source: source as FakeSource, r };
-}
-
-function addMethod(root: string, name = 'countAll'): void {
-  const p = path.join(root, REPO);
-  fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('public User findById', `public long ${name}() {\n        return 0;\n    }\n\n    public User findById`));
-}
-
-function find(root: string, q: string): string {
-  const s = openStore(dbPath(root));
-  try {
-    return findSymbol(s, { query: q });
-  } finally {
-    s.close();
-  }
 }
 
 const meta = (root: string, key: string) => {

@@ -6,61 +6,15 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Refresher } from '../src/core/freshness/refresher.js';
 import { FsChangeSource } from '../src/core/freshness/fs-source.js';
-import type { ChangeSink, ChangeSource, WatchState } from '../src/core/freshness/source.js';
 import type { RepoInfo } from '../src/core/walker.js';
 import { WorkspaceSnapshot } from '../src/core/snapshot.js';
 import { indexWorkspace } from '../src/core/indexer.js';
-import { initRoot, dbPath } from '../src/core/root.js';
-import { openStore } from '../src/core/store/store.js';
-import { findSymbol } from '../src/query/find-symbol.js';
+import { dbPath } from '../src/core/root.js';
 import { javaPlugin } from '../src/lang/java/index.js';
-import { copyFixture, tmpDir, writeTree } from './helpers.js';
+import { tmpDir, writeTree } from './helpers.js';
+import { REPO, FakeSource, addMethod, findIn as find, indexedJavaBasic } from './freshness-helpers.js';
 
-const APP = 'app/src/main/java/com/acme/app';
-const REPO = `${APP}/UserRepository.java`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-class FakeSource implements ChangeSource {
-  sink: ChangeSink | null = null;
-  updates = 0;
-  constructor(private readonly startWith: Promise<void> = Promise.resolve()) {}
-  async start(_root: string, _repos: RepoInfo[], sink: ChangeSink): Promise<void> {
-    this.sink = sink;
-    await this.startWith;
-  }
-  updateRepos(): void {
-    this.updates++;
-  }
-  stop(): void {}
-  state(): WatchState {
-    return { kind: 'ok' };
-  }
-}
-
-function addMethod(root: string, name = 'countAll'): void {
-  const p = path.join(root, REPO);
-  fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('public User findById', `public long ${name}() {\n        return 0;\n    }\n\n    public User findById`));
-}
-
-function find(root: string, q: string): string {
-  const s = openStore(dbPath(root));
-  try {
-    return findSymbol(s, { query: q });
-  } finally {
-    s.close();
-  }
-}
-
-async function indexed(git = false): Promise<string> {
-  const root = copyFixture('java-basic');
-  initRoot(root);
-  if (git) {
-    fs.mkdirSync(path.join(root, '.git'));
-    fs.writeFileSync(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n');
-  }
-  await indexWorkspace(root);
-  return root;
-}
 
 beforeAll(async () => {
   await javaPlugin.init();
@@ -69,7 +23,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('stale index.lock', () => {
   it('a lock older than a minute (crashed git) is ignored', async () => {
-    const root = await indexed(true);
+    const root = await indexedJavaBasic('ref: refs/heads/main');
     const source = new FakeSource();
     const r = new Refresher(root, { mode: 'auto', source, quietMs: 20, maxWaitMs: 300 });
     r.start();
@@ -88,7 +42,7 @@ describe('stale index.lock', () => {
 describe('M4: every write of indexWorkspace retries while the DB is busy', () => {
   it('root_name is written inside the retry loop', { timeout: 30000 }, async () => {
     const { DatabaseSync } = await import('node:sqlite');
-    const root = await indexed();
+    const root = await indexedJavaBasic();
     addMethod(root);
     const locker = new DatabaseSync(dbPath(root));
     locker.exec('BEGIN IMMEDIATE');
@@ -102,7 +56,7 @@ describe('M4: every write of indexWorkspace retries while the DB is busy', () =>
 
   it('CLI index waits for a busy DB instead of failing', { timeout: 60000 }, async () => {
     const { DatabaseSync } = await import('node:sqlite');
-    const root = await indexed();
+    const root = await indexedJavaBasic();
     addMethod(root);
     const here = path.dirname(fileURLToPath(import.meta.url));
     const cli = path.join(here, '..', 'src', 'cli', 'index.ts');
@@ -162,7 +116,7 @@ describe('FsChangeSource git watcher errors', () => {
   });
 
   it('the refresher hands the repos back to the source after a rescan, so lost watchers come back', async () => {
-    const root = await indexed();
+    const root = await indexedJavaBasic();
     const source = new FakeSource();
     const r = new Refresher(root, { mode: 'auto', source, quietMs: 20 });
     r.start();
@@ -202,14 +156,14 @@ describe('FsChangeSource directory change events', () => {
 
 describe('Refresher startup', () => {
   it('manual: a call during startup gets no "updating" line', async () => {
-    const root = await indexed();
+    const root = await indexedJavaBasic();
     const r = new Refresher(root, { mode: 'manual', source: new FakeSource(new Promise(() => undefined)), quietMs: 20, maxWaitMs: 100 });
     r.start();
     expect(await r.beforeTool()).toEqual([]);
   });
 
   it('a snapshot that failed at startup is retried on the next call', async () => {
-    const root = await indexed();
+    const root = await indexedJavaBasic();
     addMethod(root);
     const real = WorkspaceSnapshot.create.bind(WorkspaceSnapshot);
     vi.spyOn(WorkspaceSnapshot, 'create').mockRejectedValueOnce(new Error('boom')).mockImplementation(real);
