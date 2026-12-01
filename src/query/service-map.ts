@@ -64,7 +64,9 @@ export function serviceMap(store: Store): string {
     const groupBy = (rows: { broker: string; name: string }[], dirWord: string, peerDir: string, none: string, arrow: string) => {
       const byBroker = new Map<string, string[]>();
       for (const c of rows) {
-        const ps = (peers.all(c.broker, c.name, peerDir) as { svc: string }[]).map((x) => x.svc);
+        // a name with an unknown part ({*}) can only be matched uncertainly (A1)
+        const mark = c.name.includes('{*}') ? '~' : '';
+        const ps = (peers.all(c.broker, c.name, peerDir) as { svc: string }[]).map((x) => mark + x.svc);
         const l = byBroker.get(c.broker) ?? [];
         l.push(ps.length ? `${c.name} ${arrow} ${ps.join(', ')}` : `${c.name} (${none})`);
         byBroker.set(c.broker, l);

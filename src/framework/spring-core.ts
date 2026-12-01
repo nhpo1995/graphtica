@@ -8,7 +8,7 @@ export const springCoreServices: FrameworkPlugin = {
   detect: { dependency: ['spring-boot', 'spring-boot-starter'], import: ['org.springframework.boot'] },
   enrich(ctx) {
     const app = ctx.db.prepare(`SELECT 1 FROM annotations a JOIN symbols s ON s.id = a.symbol_id JOIN files f ON f.id = s.file_id
-      WHERE f.module_id = ? AND a.name IN ('SpringBootApplication', 'org.springframework.boot.autoconfigure.SpringBootApplication') LIMIT 1`).get(ctx.module.id);
+      WHERE f.module_id = ? AND ('/' || f.path) NOT LIKE '%/src/test/%' AND a.name IN ('SpringBootApplication', 'org.springframework.boot.autoconfigure.SpringBootApplication') LIMIT 1`).get(ctx.module.id);
     if (!app) return;
     const rootName = ctx.db.prepare("SELECT value FROM meta WHERE key = 'root_name'").get() as { value: string } | undefined;
     const dirName = ctx.module.path === '' ? rootName?.value ?? ctx.module.name : path.posix.basename(ctx.module.path);

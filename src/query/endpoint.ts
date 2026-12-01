@@ -119,7 +119,7 @@ class ChainPrinter {
     for (const p of this.produces.all(id) as { broker: string; name: string }[]) {
       this.push(level, `→ ${p.broker} produce ${p.name}`);
       for (const c of this.consumers.all(p.broker, p.name) as { id: number; service: string | null }[]) {
-        this.push(level + 1, `⇒ consumed by ${c.service ?? '?'} ${this.symText(c.id)}`);
+        this.push(level + 1, `⇒ consumed by ${p.name.includes('{*}') ? '~' : ''}${c.service ?? '?'} ${this.symText(c.id)}`);
       }
     }
     if (expand && level <= MAX_DEPTH) this.children(id, level);

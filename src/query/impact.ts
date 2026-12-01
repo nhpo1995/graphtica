@@ -76,7 +76,7 @@ export function impact(store: Store, q: { file?: string; symbol?: string; limit?
         isEntry = true;
         const lines = [`${c.broker} consume ${c.name}  ${s.fqn}  ${where}  ${hopText(r)}`];
         for (const p of producers.all(c.broker, c.name) as { id: number; svc: string | null }[]) {
-          lines.push(`  triggered by ${c.broker} ${c.name} ← ${p.svc ?? '?'} ${symById(store, p.id)?.fqn ?? '?'}`);
+          lines.push(`  triggered by ${c.broker} ${c.name} ← ${c.name.includes('{*}') ? '~' : ''}${p.svc ?? '?'} ${symById(store, p.id)?.fqn ?? '?'}`);
         }
         entries.push({ group, hops: r.hops, fqn: s.fqn, lines });
       }

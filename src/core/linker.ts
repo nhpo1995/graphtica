@@ -29,7 +29,8 @@ export function linkRemoteCalls(store: Store): void {
     l.push(e);
     byPath.set(e.path_norm, l);
   }
-  const knownServices = new Set((db.prepare('SELECT service_name FROM modules WHERE service_name IS NOT NULL').all() as { service_name: string }[]).map((r) => r.service_name));
+  // service ids are case-insensitive (Eureka, Spring Cloud LoadBalancer): compare lower-cased
+  const knownServices = new Set((db.prepare('SELECT service_name FROM modules WHERE service_name IS NOT NULL').all() as { service_name: string }[]).map((r) => r.service_name.toLowerCase()));
 
   const update = db.prepare('UPDATE remote_calls SET endpoint_id = ?, confidence = ?, target_service = ?, path = ?, path_norm = ? WHERE id = ?');
   const rcs = db.prepare('SELECT id, http_method, module_id, variants_json, target_service, path FROM remote_calls').all() as unknown as RcRow[];
@@ -43,8 +44,9 @@ export function linkRemoteCalls(store: Store): void {
       let ep: EpRow | null = null;
       let conf = 1;
       if (v.targetService !== null) {
-        if (!knownServices.has(v.targetService)) continue;
-        const m = narrow(cands.filter((e) => e.service_name === v.targetService), rc.http_method);
+        const target = v.targetService.toLowerCase();
+        if (!knownServices.has(target)) continue;
+        const m = narrow(cands.filter((e) => e.service_name?.toLowerCase() === target), rc.http_method);
         if (m.length !== 1) continue;
         ep = m[0];
       } else {

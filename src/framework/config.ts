@@ -108,7 +108,8 @@ export function loadModuleConfig(root: string, files: string[], opts: ConfigOpti
   // base files first so profile files/documents override consistently
   const usable = files
     .filter((f) => !('/' + f).includes('/src/test/') && SPRING_CONFIG_FILE.test(f.slice(f.lastIndexOf('/') + 1)))
-    .sort(byCodeUnit);
+    // later files override earlier ones: .yml before .properties, because Spring Boot lets .properties win
+    .sort((a, b) => byCodeUnit(a.replace(/.(ya?ml|properties)$/, ''), b.replace(/.(ya?ml|properties)$/, '')) || (a.endsWith('.properties') ? 1 : 0) - (b.endsWith('.properties') ? 1 : 0) || byCodeUnit(a, b));
   for (const rel of usable) {
     let text: string;
     try {
