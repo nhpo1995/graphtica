@@ -71,7 +71,7 @@ class Annotations {
   private readonly metaByName = new Map<string, Ann[]>();
   private readonly stmt;
 
-  constructor(private readonly db: DatabaseSync, moduleId: number) {
+  constructor(private readonly db: DatabaseSync, moduleId: number, metas: { owner: string; name: string; args_json: string }[]) {
     this.stmt = db.prepare('SELECT name, args_json FROM annotations WHERE symbol_id = ?');
     // bulk-load the module's annotations once; other symbols (e.g. overridden methods elsewhere) are fetched lazily
     const all = db.prepare(`SELECT a.symbol_id, a.name, a.args_json FROM annotations a JOIN symbols s ON s.id = a.symbol_id JOIN files f ON f.id = s.file_id
@@ -79,8 +79,6 @@ class Annotations {
     const ids = db.prepare('SELECT s.id FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.module_id = ?').all(moduleId) as { id: number }[];
     for (const { id } of ids) this.bySymbol.set(id, []);
     for (const a of all) this.bySymbol.get(a.symbol_id)?.push({ name: last(a.name), args: JSON.parse(a.args_json) });
-    const metas = db.prepare(`SELECT s.name AS owner, a.name, a.args_json FROM annotations a JOIN symbols s ON s.id = a.symbol_id WHERE s.kind = 'annotation'`)
-      .all() as { owner: string; name: string; args_json: string }[];
     for (const m of metas) {
       const l = this.metaByName.get(m.owner) ?? [];
       l.push({ name: last(m.name), args: JSON.parse(m.args_json) });
@@ -133,23 +131,45 @@ function httpMethods(v: ArgValue | null): string[] {
   return out.length ? [...new Set(out)] : ['ANY'];
 }
 
+interface ModuleData { anns: Annotations; symbols: Sym[]; children: Map<number, Sym[]> }
+
+/** A module's symbols and annotations, loaded once per framework run and shared by every rule (backlog: Runner hot spot). */
+function moduleData(ctx: EnrichContext): ModuleData {
+  const key = `engine:module:${ctx.module.id}`;
+  const cached = ctx.shared?.get(key) as ModuleData | undefined;
+  if (cached) return cached;
+  let metas = ctx.shared?.get('engine:metas') as { owner: string; name: string; args_json: string }[] | undefined;
+  if (!metas) {
+    metas = ctx.db.prepare(`SELECT s.name AS owner, a.name, a.args_json FROM annotations a JOIN symbols s ON s.id = a.symbol_id WHERE s.kind = 'annotation'`)
+      .all() as { owner: string; name: string; args_json: string }[];
+    ctx.shared?.set('engine:metas', metas);
+  }
+  const symbols = ctx.db.prepare(`SELECT s.id, s.kind, s.name, s.parent_id, s.line_start AS line FROM symbols s JOIN files f ON f.id = s.file_id
+    WHERE f.module_id = ? ORDER BY s.id`).all(ctx.module.id) as unknown as Sym[];
+  const children = new Map<number, Sym[]>();
+  for (const s of symbols) {
+    if (s.parent_id === null) continue;
+    const l = children.get(s.parent_id) ?? [];
+    l.push(s);
+    children.set(s.parent_id, l);
+  }
+  const data = { anns: new Annotations(ctx.db, ctx.module.id, metas), symbols, children };
+  ctx.shared?.set(key, data);
+  return data;
+}
+
 class Runner {
   private readonly anns: Annotations;
   private readonly db: DatabaseSync;
   private readonly symbols: Sym[];
-  private readonly children = new Map<number, Sym[]>();
+  private readonly children: Map<number, Sym[]>;
 
   constructor(private readonly ctx: EnrichContext, private readonly rule: Rule) {
     this.db = ctx.db;
-    this.anns = new Annotations(ctx.db, ctx.module.id);
-    this.symbols = ctx.db.prepare(`SELECT s.id, s.kind, s.name, s.parent_id, s.line_start AS line FROM symbols s JOIN files f ON f.id = s.file_id
-      WHERE f.module_id = ? ORDER BY s.id`).all(ctx.module.id) as unknown as Sym[];
-    for (const s of this.symbols) {
-      if (s.parent_id === null) continue;
-      const l = this.children.get(s.parent_id) ?? [];
-      l.push(s);
-      this.children.set(s.parent_id, l);
-    }
+    const d = moduleData(ctx);
+    this.anns = d.anns;
+    this.symbols = d.symbols;
+    this.children = d.children;
   }
 
   private values(srcId: number, args: Record<string, ArgValue>, keys: string[] | undefined): string[] | null {

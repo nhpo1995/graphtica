@@ -204,6 +204,8 @@ export interface EnrichContext {
   module: FrameworkModule;
   config: ModuleConfig;
   emit: Emit;
+  /** scratch space shared by all plugins × modules of one framework run (caches of read-only DB data) */
+  shared?: Map<string, unknown>;
 }
 
 export interface FrameworkPlugin {

@@ -6,7 +6,7 @@ import { readBranch } from './git.js';
 import { discoverModules, moduleForFile } from './modules.js';
 import { openStore, type Store } from './store/store.js';
 import { resolveSites } from './resolve.js';
-import { createSymbolIndex, TYPE_KINDS } from './symbol-index.js';
+import { createSymbolIndex, TYPE_KINDS, type StoreSymbolIndex } from './symbol-index.js';
 import { allLanguages, languageFor } from '../lang/registry.js';
 import type { IndexedSymbol } from './types.js';
 import { GRAPHTICA_VERSION } from './version.js';
@@ -84,10 +84,10 @@ function syncModules(store: Store, root: string, files: WalkedFile[]) {
   return { mods, ids };
 }
 
-function recomputeOverrides(store: Store, changedFileIds: number[], extraTypeIds: number[] = []): void {
+function recomputeOverrides(store: Store, changedFileIds: number[], extraTypeIds: number[] = [], shared?: StoreSymbolIndex): void {
   store.db.prepare("DELETE FROM refs WHERE kind = 'overrides' AND target_id IS NULL").run();
   if (changedFileIds.length === 0 && extraTypeIds.length === 0) return;
-  const index = createSymbolIndex(store);
+  const index = shared ?? createSymbolIndex(store);
   const placeholders = changedFileIds.map(() => '?').join(',');
   const changedTypes = changedFileIds.length === 0 ? [] : (store.db.prepare(`SELECT id FROM symbols WHERE file_id IN (${placeholders}) AND kind IN ('class','interface','enum','record','annotation')`)
     .all(...changedFileIds) as { id: number }[]).map((r) => r.id);
@@ -327,8 +327,8 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
 
       // re-resolve set
       if (modulesChanged) {
-        resolveSites(store, 'all');
-        recomputeOverrides(store, (store.db.prepare('SELECT id FROM files').all() as { id: number }[]).map((r) => r.id));
+        const index = resolveSites(store, 'all');
+        recomputeOverrides(store, (store.db.prepare('SELECT id FROM files').all() as { id: number }[]).map((r) => r.id), [], index);
         moduleGraphChanged = true;
       } else {
         const sites = new Set<number>(newSites);
@@ -352,8 +352,8 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
           else if (r.kind !== 'call' && insertedTypeNames.has(tn)) sites.add(r.id);
           else if (r.receiver_type !== null && (typeFqns.has(r.receiver_type) || insertedTypeNames.has(lastSegment(r.receiver_type)))) sites.add(r.id);
         }
-        if (sites.size) resolveSites(store, [...sites]);
-        recomputeOverrides(store, changedFileIds, [...subtypeIds]);
+        const index = sites.size ? resolveSites(store, [...sites]) : undefined;
+        recomputeOverrides(store, changedFileIds, [...subtypeIds], index);
       }
       // framework layer: recomputed fully whenever sources, modules, config, user rules or profile changed
       const configWalked = w.files.filter((f) => isConfigFile(rules, f.path.slice(f.path.lastIndexOf('/') + 1)));
@@ -395,9 +395,12 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       if (dirty || !fs.existsSync(path.join(root, 'CODEMAP.md'))) writeCodemap(root, store);
       store.setMeta('derived_dirty', '0');
     }
-    const rs = refStats(store);
-    stats.refsTotal = rs.total;
-    stats.refsResolved = rs.resolved;
+    // lazy runs answer tool calls: the resolve-rate summary is only for the CLI and status
+    if (opts.derived !== 'lazy') {
+      const rs = refStats(store);
+      stats.refsTotal = rs.total;
+      stats.refsResolved = rs.resolved;
+    }
     stats.ms = Date.now() - t0;
     return stats;
   } finally {

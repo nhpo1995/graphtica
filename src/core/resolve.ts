@@ -1,6 +1,6 @@
 import type { CallSite, RefKind, Resolver } from './types.js';
 import type { Store } from './store/store.js';
-import { createSymbolIndex } from './symbol-index.js';
+import { createSymbolIndex, type StoreSymbolIndex } from './symbol-index.js';
 import { languageFor } from '../lang/registry.js';
 
 const TYPE_REF_KINDS: RefKind[] = ['import', 'extends', 'implements', 'uses_type', 'injects'];
@@ -11,8 +11,8 @@ interface SiteRow { id: number; src_id: number; kind: RefKind; target_name: stri
  * Resolve the given call/type-ref sites (ids of the first row of each site) and write targets back.
  * Type refs are resolved first so supertypes are known when calls are resolved.
  */
-export function resolveSites(store: Store, siteIds: number[] | 'all'): void {
-  const index = createSymbolIndex(store);
+/** Returns the symbol index it used (supertypes reloaded), so the caller can reuse it in the same transaction. */
+export function resolveSites(store: Store, siteIds: number[] | 'all', index: StoreSymbolIndex = createSymbolIndex(store)): StoreSymbolIndex {
   const rows: SiteRow[] = (siteIds === 'all'
     ? store.db.prepare(`SELECT r.id, r.src_id, r.kind, r.target_name, r.call_json, f.path FROM refs r
         JOIN symbols s ON s.id = r.src_id JOIN files f ON f.id = s.file_id WHERE r.id = r.site_id AND r.kind != 'overrides'`).all()
@@ -66,4 +66,5 @@ export function resolveSites(store: Store, siteIds: number[] | 'all'): void {
     index.reloadSupertypes();
     run(callRows);
   });
+  return index;
 }

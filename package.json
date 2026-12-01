@@ -16,7 +16,8 @@
   "scripts": {
     "build": "tsc && node scripts/copy-assets.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench:perf": "node --import tsx bench/perf/run.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

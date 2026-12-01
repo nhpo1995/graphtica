@@ -156,6 +156,7 @@ export function runFrameworks(store: Store, root: string, configFiles: string[],
       channel: (e) => baseEmit.channel({ ...e, moduleId: ownerId }),
     });
     const enabled: string[] = [];
+    const shared = new Map<string, unknown>();
     for (const p of plugins) {
       let n = 0;
       for (const m of modRows) {
@@ -172,7 +173,7 @@ export function runFrameworks(store: Store, root: string, configFiles: string[],
         const lib = owner !== null && owner !== m.id;
         // a library module without its own config reads the owning service's config (placeholders in @Value etc.)
         const config = lib && !(filesByModule.get(m.id)?.length) ? configOf(owner) : configOf(m.id);
-        p.enrich({ db, module: fm, config, emit: lib ? emitFor(owner) : baseEmit });
+        p.enrich({ db, module: fm, config, emit: lib ? emitFor(owner) : baseEmit, shared });
       }
       if (n > 0) enabled.push(`${p.id}:${n}`);
     }
