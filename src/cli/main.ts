@@ -7,6 +7,7 @@ import { indexWorkspace, type IndexStats } from '../core/indexer.js';
 import { openStore } from '../core/store/store.js';
 import { renderCodemap, writeCodemap, DEFAULT_BUDGET_TOKENS } from '../core/codemap.js';
 import { status } from '../query/status.js';
+import { refreshDerived } from '../core/derived.js';
 import { runMcpStdio } from '../mcp/server.js';
 import { GRAPHTICA_VERSION } from '../core/version.js';
 
@@ -69,6 +70,7 @@ program.command('map').argument('[dir]', 'any folder inside the workspace', '.')
     const root = requireRoot(dir);
     const store = openStore(dbPath(root));
     try {
+      refreshDerived(root, store);
       const budgetTokens = Number(o.budget);
       if (o.stdout) process.stdout.write(renderCodemap(store, { budgetTokens }));
       else {
@@ -85,6 +87,7 @@ program.command('status').argument('[dir]', 'any folder inside the workspace', '
     const root = requireRoot(dir);
     const store = openStore(dbPath(root));
     try {
+      refreshDerived(root, store);
       console.log(status(root, store));
     } finally {
       store.close();
