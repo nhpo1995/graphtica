@@ -46,3 +46,71 @@ describe('agent guidance (single source)', () => {
     expect(b.endsWith('\n<!-- graphtica:end -->')).toBe(true);
   });
 });
+
+describe('upsertMarkedBlock', () => {
+  const block = '<!-- graphtica:start -->\nnew text\n<!-- graphtica:end -->';
+  it('creates a file holding only the block', async () => {
+    const { upsertMarkedBlock } = await import('../src/cli/setup.js');
+    expect(upsertMarkedBlock(null, block)).toBe(block + '\n');
+  });
+  it('appends after a blank line and keeps the team text byte for byte', async () => {
+    const { upsertMarkedBlock } = await import('../src/cli/setup.js');
+    expect(upsertMarkedBlock('# Team rules\nbe nice\n', block)).toBe('# Team rules\nbe nice\n\n' + block + '\n');
+    expect(upsertMarkedBlock('no newline', block)).toBe('no newline\n\n' + block + '\n');
+  });
+  it('replaces only the text between the markers, keeping CRLF', async () => {
+    const { upsertMarkedBlock } = await import('../src/cli/setup.js');
+    const before = 'A\r\n<!-- graphtica:start -->\r\nold\r\n<!-- graphtica:end -->\r\nB\r\n';
+    expect(upsertMarkedBlock(before, block)).toBe('A\r\n<!-- graphtica:start -->\r\nnew text\r\n<!-- graphtica:end -->\r\nB\r\n');
+  });
+  it('is idempotent', async () => {
+    const { upsertMarkedBlock } = await import('../src/cli/setup.js');
+    const once = upsertMarkedBlock('# Team\n', block);
+    expect(upsertMarkedBlock(once, block)).toBe(once);
+  });
+});
+
+describe('setup texts', () => {
+  it('claude: plugin install, claude mcp add, and the CLAUDE.md block', async () => {
+    const { setupText } = await import('../src/cli/setup.js');
+    const t = setupText('claude', '/ws');
+    expect(t).toContain('/plugin install graphtica');
+    expect(t).toContain(`claude mcp add graphtica -- npx -y graphtica@${pkg.version} mcp`);
+    expect(t).toContain(agentsBlock());
+    expect(t).toContain('CLAUDE.md');
+  });
+  it('codex: config.toml snippet and the AGENTS.md block', async () => {
+    const { setupText } = await import('../src/cli/setup.js');
+    const t = setupText('codex', '/ws');
+    expect(t).toContain('[mcp_servers.graphtica]');
+    expect(t).toContain(`args = ["-y", "graphtica@${pkg.version}", "mcp"]`);
+    expect(t).toContain(agentsBlock());
+    expect(t).toContain('AGENTS.md');
+  });
+});
+
+describe('graphtica setup CLI', () => {
+  const run = async (args: string[], cwd: string) => {
+    const { spawnSync } = await import('node:child_process');
+    const { pathToFileURL } = await import('node:url');
+    const tsx = pathToFileURL(path.join(repo, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href;
+    return spawnSync(process.execPath, ['--import', tsx, path.join(repo, 'src', 'cli', 'index.ts'), ...args], { cwd, encoding: 'utf8' });
+  };
+  it('prints only, unless --write --yes', { timeout: 30000 }, async () => {
+    const { tmpDir } = await import('./helpers.js');
+    const ws = tmpDir();
+    fs.mkdirSync(path.join(ws, '.graphtica'));
+    const p = await run(['setup', 'codex'], ws);
+    expect(p.status, p.stderr).toBe(0);
+    expect(p.stdout).toContain('[mcp_servers.graphtica]');
+    expect(fs.existsSync(path.join(ws, 'AGENTS.md'))).toBe(false);
+    const noTty = await run(['setup', 'codex', '--write'], ws);
+    expect(noTty.status).toBe(0);
+    expect(noTty.stdout + noTty.stderr).toContain('--yes');
+    expect(fs.existsSync(path.join(ws, 'AGENTS.md'))).toBe(false);
+    fs.writeFileSync(path.join(ws, 'AGENTS.md'), '# Team\n');
+    const w = await run(['setup', 'codex', '--write', '--yes'], ws);
+    expect(w.status, w.stderr).toBe(0);
+    expect(fs.readFileSync(path.join(ws, 'AGENTS.md'), 'utf8')).toBe('# Team\n\n' + agentsBlock() + '\n');
+  });
+});

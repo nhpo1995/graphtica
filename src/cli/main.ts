@@ -13,6 +13,8 @@ import { walk } from '../core/walker.js';
 import { fileRules } from '../core/file-rules.js';
 import { diffAgainstIndex } from '../core/pending.js';
 import type { Freshness } from '../core/freshness/config.js';
+import { setupText, upsertMarkedBlock } from './setup.js';
+import { agentsBlock } from '../agent/guidance.js';
 import { GRAPHTICA_VERSION } from '../core/version.js';
 
 const fmt = (s: IndexStats): string =>
@@ -99,6 +101,32 @@ program.command('status').argument('[dir]', 'any folder inside the workspace', '
     } finally {
       store.close();
     }
+  });
+
+program.command('setup').argument('<agent>', 'claude or codex').argument('[dir]', 'any folder inside the workspace', '.')
+  .description('print how to connect an agent; --write inserts the guidance block into CLAUDE.md / AGENTS.md')
+  .option('--write', 'insert or update the block between the graphtica markers (asks first)')
+  .option('--yes', 'with --write: do not ask')
+  .action(async (agent: string, dir: string, o: { write?: boolean; yes?: boolean }) => {
+    if (agent !== 'claude' && agent !== 'codex') throw new Error(`setup: agent must be claude or codex, got ${agent}`);
+    const root = requireRoot(dir);
+    console.log(setupText(agent, root));
+    if (!o.write) return;
+    const file = path.join(root, agent === 'claude' ? 'CLAUDE.md' : 'AGENTS.md');
+    const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    let ok = !!o.yes;
+    if (!ok && process.stdin.isTTY) {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      const q = existing === null ? `${file} does not exist. Create it with the Graphtica block? [y/N] ` : `Insert/update the Graphtica block in ${file}? Text outside the markers stays as it is. [y/N] `;
+      ok = /^y(es)?$/i.test((await rl.question(q)).trim());
+      rl.close();
+    }
+    if (!ok) {
+      console.log(`\nNot written. Rerun with --write --yes to update ${file} without a prompt.`);
+      return;
+    }
+    fs.writeFileSync(file, upsertMarkedBlock(existing, agentsBlock()));
+    console.log(`\nUpdated ${file} (only the part between the graphtica markers).`);
   });
 
 program.command('mcp').argument('[dir]', 'any folder inside the workspace', '.')
