@@ -28,11 +28,12 @@ function readMeta<T>(store: Store, key: string, fallback: T): T {
  * A file whose size/mtime still match but whose mtime is at or after the last index start is hashed too
  * (it may have changed within the same timestamp the indexer read it — "racy clean", as in git).
  * Config / build files and `.graphtica/rules.yaml`: compared by size|mtime with meta `aux_files`.
- * `candidates` limits the check to those paths; absent → the whole walk.
+ * `candidates` limits the check to those paths (a directory covers everything under it); absent → the whole walk.
  */
 export function diffAgainstIndex(root: string, store: Store, walked: WalkResult, candidates?: Iterable<string>): PendingChange[] {
-  const only = candidates ? new Set([...candidates].map((p) => p.replace(/\\/g, '/'))) : null;
-  const want = (p: string) => only === null || only.has(p);
+  const only = candidates ? [...new Set([...candidates].map((p) => p.replace(/\\/g, '/').replace(/\/+$/, '')))] : null;
+  // a candidate names a file or a directory (everything under it)
+  const want = (p: string) => only === null || only.some((c) => c === '' || p === c || p.startsWith(c + '/'));
   const startedAt = Number(store.getMeta('index_started_at') ?? '0');
   const db = new Map(store.listFiles().map((f) => [f.path, f]));
   const aux = readMeta<Record<string, string>>(store, 'aux_files', {});

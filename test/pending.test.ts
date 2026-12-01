@@ -100,3 +100,13 @@ describe('diffAgainstIndex', () => {
     expect(await pending(root)).toEqual([`app|${APP}/User.java`, 'common|common/src/main/java/com/acme/common/Constants.java', '|pom.xml']);
   });
 });
+
+describe('diffAgainstIndex candidates', () => {
+  it('a directory candidate covers the files under it, including deleted ones', async () => {
+    const root = await indexed();
+    fs.appendFileSync(path.join(root, `${APP}/User.java`), '\n// edit\n');
+    fs.rmSync(path.join(root, `${APP}/UserService.java`));
+    fs.appendFileSync(path.join(root, 'common/src/main/java/com/acme/common/Constants.java'), '\n// edit\n');
+    expect(await pending(root, ['app'])).toEqual([`|${APP}/User.java`, `|${APP}/UserService.java`]);
+  });
+});
