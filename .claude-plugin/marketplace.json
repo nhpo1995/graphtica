@@ -1,5 +1,6 @@
 {
   "name": "graphtica",
+  "description": "Graphtica: local code map for AI coding agents",
   "owner": {
     "name": "Graphtica contributors"
   },

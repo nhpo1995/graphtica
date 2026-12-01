@@ -16,6 +16,6 @@ fs.writeFileSync('plugin/.claude-plugin/plugin.json', json({
 // pinned so plugin and CLI versions match; no hooks (P3 spec §4.2)
 fs.writeFileSync('plugin/.mcp.json', json({ mcpServers: { graphtica: { command: 'npx', args: ['-y', `graphtica@${pkg.version}`, 'mcp'] } } }));
 fs.writeFileSync('.claude-plugin/marketplace.json', json({
-  name: 'graphtica', owner: { name: 'Graphtica contributors' },
+  name: 'graphtica', description: 'Graphtica: local code map for AI coding agents', owner: { name: 'Graphtica contributors' },
   plugins: [{ name: 'graphtica', source: './plugin', description }],
 }));
