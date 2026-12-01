@@ -1,5 +1,14 @@
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { Parser, Language, type Tree } from 'web-tree-sitter';
+
+/** The published package ships the grammar in dist/grammars; from source (tests, tsx) it comes from the dev dependency. */
+function grammarPath(): string {
+  const shipped = fileURLToPath(new URL('../../grammars/tree-sitter-java.wasm', import.meta.url));
+  if (fs.existsSync(shipped)) return shipped;
+  return createRequire(import.meta.url).resolve('tree-sitter-java/tree-sitter-java.wasm');
+}
 
 let parser: Parser | null = null;
 let language: Language | null = null;
@@ -8,8 +17,7 @@ let language: Language | null = null;
 export async function initJavaParser(): Promise<void> {
   if (parser) return;
   await Parser.init();
-  const require = createRequire(import.meta.url);
-  language = await Language.load(require.resolve('tree-sitter-java/tree-sitter-java.wasm'));
+  language = await Language.load(grammarPath());
   parser = new Parser();
   parser.setLanguage(language);
 }
