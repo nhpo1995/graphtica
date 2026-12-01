@@ -141,3 +141,33 @@ describe('backlog 4: application.properties wins over application.yml', () => {
     await incEqualsFullConcepts(rest, { 'src/main/resources/application.properties': props });
   });
 });
+
+// 5. module_overview ambiguity
+describe('backlog 5: module_overview lists ambiguous modules', () => {
+  it('two modules named common → both paths, and a hint to pass path', async () => {
+    const { moduleOverview } = await import('../src/query/module-overview.js');
+    const r = await ws({
+      'a/common/pom.xml': pom('common', []),
+      'a/common/src/main/java/x/A.java': 'package x;\npublic class A {}\n',
+      'b/common/pom.xml': pom('common', []),
+      'b/common/src/main/java/y/B.java': 'package y;\npublic class B {}\n',
+    });
+    const out = q(r, (s) => moduleOverview(s, { module: 'common' }));
+    expect(out).toContain('a/common');
+    expect(out).toContain('b/common');
+    expect(out).toContain('pass path');
+    expect(q(r, (s) => moduleOverview(s, { module: 'a/common' }))).toContain('x.A');
+  });
+});
+
+// 6. CODEMAP fingerprint covers config
+describe('backlog 6: a config-only change makes CODEMAP stale', () => {
+  it('after a lazy update that only changed application.yml, codemap is stale', async () => {
+    const { codemapState } = await import('../src/query/status.js');
+    const r = await ws(propsTree);
+    expect(q(r, (s) => codemapState(r, s))).toBe('fresh');
+    writeTree(r, { 'src/main/resources/application.yml': 'spring:\n  application:\n    name: from-yml\nserver:\n  port: 9999\n' });
+    await indexWorkspace(r, { derived: 'lazy' });
+    expect(q(r, (s) => codemapState(r, s))).toBe('stale');
+  });
+});

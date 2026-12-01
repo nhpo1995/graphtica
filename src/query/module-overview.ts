@@ -7,8 +7,17 @@ interface Scope { title: string; where: string; args: (string | number)[] }
 
 function scopeOf(store: Store, q: { module?: string; path?: string }): Scope | string {
   if (q.module) {
-    const m = store.db.prepare('SELECT id, path, name, service_name, port FROM modules WHERE path = ? OR name = ? OR service_name = ? ORDER BY length(path) LIMIT 1')
-      .get(q.module, q.module, q.module) as { id: number; path: string; name: string; service_name: string | null; port: number | null } | undefined;
+    type Row = { id: number; path: string; name: string; service_name: string | null; port: number | null };
+    const rows = store.db.prepare('SELECT id, path, name, service_name, port FROM modules WHERE path = ? OR name = ? OR service_name = ? ORDER BY path')
+      .all(q.module, q.module, q.module) as unknown as Row[];
+    // an exact path wins; several modules sharing a name or service name are listed, never picked (A1)
+    const exact = rows.filter((r) => r.path === q.module);
+    const pick = exact.length === 1 ? exact : rows;
+    if (pick.length > 1) {
+      return [`Several modules match "${q.module}"; pass path (module=<path>) to choose:`,
+        ...pick.map((r) => `  ${r.path === '' ? '(root)' : r.path}  ${r.name}${r.service_name ? `  service ${r.service_name}` : ''}`)].join('\n');
+    }
+    const m = pick[0];
     if (!m) return `No module matches "${q.module}".`;
     const svc = m.service_name ? `, service ${m.service_name} :${m.port ?? '?'}` : '';
     return { title: `Module ${m.name}  (${m.path === '' ? '(root)' : m.path}/${svc})`, where: 'f.module_id = ?', args: [m.id] };
