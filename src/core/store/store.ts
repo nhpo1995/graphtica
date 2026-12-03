@@ -19,10 +19,22 @@ function removeDbFiles(p: string): void {
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(p + suffix, { force: true });
 }
 
+/** The index was built by a newer Graphtica: it is left alone instead of being deleted (backlog, P3a review). */
+export class IndexVersionError extends Error {
+  constructor(dbPath: string, readonly stored: number) {
+    super(`Index at ${dbPath} was built by a newer Graphtica (schema ${stored}); upgrade graphtica or delete .graphtica/.`);
+    this.name = 'IndexVersionError';
+  }
+}
+
 export function openStore(dbPath: string): Store {
   let db = new DatabaseSync(dbPath);
   if (dbPath !== ':memory:') {
     const v = storedVersion(db);
+    if (v !== null && Number(v) > SCHEMA_VERSION) {
+      db.close();
+      throw new IndexVersionError(dbPath, Number(v));
+    }
     if (v !== null && v !== String(SCHEMA_VERSION)) {
       db.close();
       removeDbFiles(dbPath);

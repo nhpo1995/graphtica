@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { dbPath, NoRootError, resolveRoot, WorktreeError } from '../core/root.js';
-import { openStore, type Store } from '../core/store/store.js';
+import { IndexVersionError, openStore, type Store } from '../core/store/store.js';
 import { GRAPHTICA_VERSION } from '../core/version.js';
 import { Refresher } from '../core/freshness/refresher.js';
 import { NoWatchSource, type ChangeSource } from '../core/freshness/source.js';
@@ -94,10 +94,19 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
     const folder = await session.folder(cwd);
     const target = rootOrHint(folder.dir);
     if ('hint' in target) return reply(target.hint);
+    let store: Store;
+    try {
+      // fails fast on an index of a newer Graphtica, before the refresher tries to update it
+      store = openStore(dbPath(target.root));
+    } catch (e) {
+      if (e instanceof IndexVersionError) return reply(e.message);
+      throw e;
+    }
+    store.close();
     const r = refresherFor(target.root);
     // a failed refresh never blocks the answer: the refresher returns a warning line instead (A1)
     const lines = full ? await r.fullCheck() : await r.beforeTool();
-    const store = openStore(dbPath(target.root));
+    store = openStore(dbPath(target.root));
     try {
       return reply([...lines, fn(target.root, store, folder)].join('\n'));
     } finally {

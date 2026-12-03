@@ -34,8 +34,6 @@ F3a meets its target with a thin margin. Next levers, in order:
 - **Windows: plugin MCP command.** `plugin/.mcp.json` runs `npx -y graphtica@<version> mcp`. Claude Code docs do not say whether `npx` needs `cmd /c` on Windows, and it could not be tried before `npm publish`. After publishing, install the plugin on Windows and call `status`; if the server does not start, switch to a `node ${CLAUDE_PLUGIN_ROOT}/…` launcher.
 - **Claude Code and worktrees.** Claude Code answers MCP `roots/list` with the launch dir and `--add-dir` dirs; entering a worktree does not change them. A subagent with `isolation: worktree` therefore has to pass `cwd`, which the skill and the MCP instructions tell it to do. Check in a real session that subagents do.
 - **Codex:** check whether Codex shows the MCP `instructions` to the model.
-- **Minor finding from the P3a final review** (deferred; the other minors were fixed in `fix/p3a-deferred-minors`):
-  - `openStore` deletes the DB on a schema-version mismatch. A plugin pinned to one version and a global CLI of another version would delete each other's index. Decide before P3b / publishing (refuse instead of delete, or one DB per schema).
 
 ### P3b — worktree overlay index (next PR)
 
