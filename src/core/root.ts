@@ -29,6 +29,15 @@ function hasGraphticaDir(dir: string): boolean {
   return fs.existsSync(candidate) && fs.statSync(candidate).isDirectory();
 }
 
+/** The real path (links resolved, the disk's letter case), or the resolved path when it cannot be read. */
+function canonical(p: string): string {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
 /**
  * Workspace for a command or tool call started in `startDir` (P3 spec §6.3).
  * Walking up, the first `.graphtica/` gives the main workspace. A linked worktree met before it gives an overlay:
@@ -41,9 +50,11 @@ export function resolveWorkspace(startDir: string): Workspace {
     if (hasGraphticaDir(dir)) return mainWorkspace(dir);
     const git = readGitInfo(dir);
     if (git !== null && git.kind === 'worktree' && git.mainWorktree !== null) {
-      const root = findRoot(git.mainWorktree);
+      // canonical paths: one overlay per worktree whatever the spelling (links, letter case)
+      const repo = canonical(git.mainWorktree);
+      const root = findRoot(repo);
       if (root === null) throw new NoRootError(path.resolve(startDir));
-      return { root, overlay: overlayFor(root, dir, git.mainWorktree) };
+      return { root, overlay: overlayFor(root, canonical(dir), repo) };
     }
     const parent = path.dirname(dir);
     if (parent === dir) throw new NoRootError(path.resolve(startDir));

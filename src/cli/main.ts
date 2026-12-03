@@ -4,7 +4,7 @@ import readline from 'node:readline/promises';
 import { Command } from 'commander';
 import { findRoot, initRoot, NoRootError, resolveWorkspace, GRAPHTICA_DIR } from '../core/root.js';
 import { codemapPath, indexDbPath, pathView, storedPath, type Workspace } from '../core/workspace.js';
-import { ensureOverlay, pruneOverlays } from '../core/overlay.js';
+import { ensureOverlay, overlayIndexed, pruneOverlays } from '../core/overlay.js';
 import { readGitInfo } from '../core/git.js';
 import { indexWorkspace, type IndexStats } from '../core/indexer.js';
 import { IndexVersionError, openStore } from '../core/store/store.js';
@@ -49,14 +49,25 @@ async function addToGitignore(dir: string, force: boolean): Promise<void> {
 const program = new Command();
 program.name('graphtica').description('Local code map for AI coding agents').version(GRAPHTICA_VERSION);
 
+/** The linked worktree holding `dir` (itself or an ancestor), up to the first folder with .graphtica/. */
+function enclosingWorktree(dir: string): { dir: string; main: string } | null {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, GRAPHTICA_DIR))) return null;
+    const git = readGitInfo(d);
+    if (git?.kind === 'worktree' && git.mainWorktree !== null) return { dir: d, main: git.mainWorktree };
+    if (path.dirname(d) === d) return null;
+  }
+}
+
 program.command('init').argument('[dir]', 'workspace root (the parent folder of your repos)', '.')
   .option('--gitignore', 'add .graphtica/ to .gitignore without asking')
   .action(async (dir: string, o: { gitignore?: boolean }) => {
-    const git = readGitInfo(path.resolve(dir));
-    if (git?.kind === 'worktree' && git.mainWorktree !== null) {
-      // a worktree gets an overlay of the main index; never write .graphtica/ into it (P3 spec §6.3)
-      const root = findRoot(git.mainWorktree) ?? git.mainWorktree;
-      process.stderr.write(`This folder is a git worktree of ${git.mainWorktree}; run graphtica in ${root} — worktrees get their own overlay index automatically.\n`);
+    // a worktree gets an overlay of the main index; never write .graphtica/ into it or below it (P3 spec §6.3)
+    const wt = enclosingWorktree(path.resolve(dir));
+    if (wt !== null) {
+      const root = findRoot(wt.main) ?? wt.main;
+      const where = wt.dir === path.resolve(dir) ? 'This folder is a git worktree' : `This folder is inside the git worktree ${wt.dir}`;
+      process.stderr.write(`${where} of ${wt.main}; run graphtica in ${root} — worktrees get their own overlay index automatically.\n`);
       process.exit(1);
     }
     const r = initRoot(dir);
@@ -73,7 +84,8 @@ async function workspaceOf(dir: string, profile?: string): Promise<Workspace> {
   const ws = resolveWorkspace(dir);
   // a run at the main root drops overlays of removed worktrees (P3 spec §6.8)
   if (!ws.overlay) pruneOverlays(ws.root);
-  if (ensureOverlay(ws)) await indexWorkspace(ws, { profile, deadline: Date.now() + CLI_BUSY_WAIT_MS });
+  ensureOverlay(ws);
+  if (!overlayIndexed(ws)) await indexWorkspace(ws, { profile, deadline: Date.now() + CLI_BUSY_WAIT_MS });
   return ws;
 }
 

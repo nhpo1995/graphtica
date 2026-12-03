@@ -71,6 +71,8 @@ const hasDotGit = (abs: string): boolean => fs.existsSync(path.join(abs, '.git')
 /** Inside the overlay's mount: the nearest dir strictly below the mount that is a checkout on the main disk, or null. */
 function nestedCheckout(ws: Workspace, rel: string): string | null {
   const mount = ws.overlay!.mount;
+  // the mount itself is R's main checkout, not a checkout nested in it
+  if (rel === mount) return null;
   const parts = rel.split('/');
   const start = mount === '' ? 1 : mount.split('/').length + 1;
   for (let i = start; i <= parts.length; i++) {

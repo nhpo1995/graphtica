@@ -44,6 +44,8 @@ function hasCompletedIndex(root: string): boolean {
   try {
     const db = new DatabaseSync(dbPath(root), { readOnly: true });
     try {
+      // the CLI and the MCP server may be writing: wait like Store does instead of failing
+      db.exec('PRAGMA busy_timeout = 5000');
       const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get() !== undefined;
       return hasMeta && db.prepare("SELECT 1 FROM meta WHERE key = 'indexed_at'").get() !== undefined;
     } finally {

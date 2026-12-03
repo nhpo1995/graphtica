@@ -4,7 +4,7 @@ import ignore, { type Ignore } from 'ignore';
 import { byCodeUnit } from './format.js';
 import { readGitInfo, type RepoKind } from './git.js';
 import type { FileRules } from './types.js';
-import { inWorktree, toWorkspace, type Workspace } from './workspace.js';
+import { inWorktree, mainWorkspace, toWorkspace, type Workspace } from './workspace.js';
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -107,7 +107,8 @@ export async function walk(target: string | Workspace, rules: FileRules, opts: {
       return;
     }
     const hasGit = entries.some((e) => e.name === '.git');
-    if (hasGit && mode === 'replace') return;
+    // in W, a checkout (W's own, or one nested in R's main checkout at the same place) comes from the main disk only
+    if (mode === 'replace' && (hasGit || !inWorktree(ws, relDir))) return;
     if (hasGit && mode === 'checkouts') mode = 'normal';
     if (hasGit) {
       const info = readGitInfo(absDir);
@@ -178,6 +179,15 @@ export async function walk(target: string | Workspace, rules: FileRules, opts: {
 
   const start = await startState(ws, opts.under ?? '', rules);
   if (start !== null) await visit(start.abs, start.rel, start.matchers, start.generated, start.mode);
+  if (start !== null && start.mode === 'replace') {
+    // below the mount, the same folder on the main disk may hold nested checkouts: walk it as visitMount does
+    const main = await startState(mainWorkspace(ws.root), start.rel, rules);
+    if (main !== null) {
+      try {
+        await visitEntries(main.abs, main.rel, await fs.readdir(main.abs, { withFileTypes: true }), main.matchers, main.generated, 'checkouts');
+      } catch { /* not on the main disk */ }
+    }
+  }
   for (const [commonDir, list] of bare) {
     if (list.length > 1) {
       bareConflicts.push(commonDir);

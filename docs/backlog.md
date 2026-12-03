@@ -48,6 +48,10 @@ Source: `docs/superpowers/reviews/2026-12-01-p3-overall-review.md`.
 - **Overlay for a task spanning several repos:** an overlay replaces one repo (its mount). A session that edits worktrees of two repos at once gets each overlay separately, never both combined (P3 spec §2 "Không làm").
 - **Deleted worktree inside the root:** a `cwd` pointing at a removed worktree folder under the root resolves to the main index (the folder is just missing). Only a removed worktree outside any root gets the no-root hint. Source: P3b Task 8 ruling.
 - **Module and service directories in overlay output** (`service_map`, module lines) stay root-relative; only file `path:line` is shown relative to the worktree. Source: P3b Task 6 ruling.
+- **Double run for a new overlay in the CLI:** `graphtica index` in a worktree whose overlay is new indexes it in `workspaceOf`, then again for the command (the second run parses nothing). Source: P3b final review, Minor 2.
+- **Plain `Error` messages in the CLI:** errors other than `NoRootError` / `IndexVersionError` (e.g. "No index yet" from `ensureOverlay`) reach the top-level handler as generic errors. Source: P3b final review, Minor 4.
+- **Checkouts-mode walk below the mount:** to keep repos nested in R's main checkout, the walker also walks R's main disk under the mount looking only for nested checkouts; on a large main checkout this is a second directory traversal per full walk and per rescan below the mount. Measured no regression on the perf probe. Source: P3b final review, Minor 5.
+- **Ignore rules before `.git` (pre-existing, P1):** `decideDir` applies ignore rules to a folder before checking whether it is a nested checkout, so an ignored folder that is a repo is skipped as a whole. Source: P3b final review.
 
 ### Not covered by the reviewer (spec items left open) — later
 

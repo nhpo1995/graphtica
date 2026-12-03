@@ -26,6 +26,8 @@ function readMeta(dbFile: string, key: string): string | null {
   try {
     const db = new DatabaseSync(dbFile, { readOnly: true });
     try {
+      // the CLI and the MCP server may be writing: wait like Store does instead of failing
+      db.exec('PRAGMA busy_timeout = 5000');
       const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get() !== undefined;
       if (!hasMeta) return null;
       const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
@@ -38,6 +40,14 @@ function readMeta(dbFile: string, key: string): string | null {
   }
 }
 
+/**
+ * Whether a complete index run has gone over the worktree of `ws` (true for the main index). Stored in the overlay
+ * DB itself, so an overlay copied by a process that died before indexing is indexed by the next one.
+ */
+export function overlayIndexed(ws: Workspace): boolean {
+  return !ws.overlay || readMeta(indexDbPath(ws), 'overlay_worktree') !== null;
+}
+
 const removeDb = (p: string) => {
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(p + suffix, { force: true });
 };
@@ -45,7 +55,7 @@ const sqlString = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 /**
  * Create the overlay DB of `ws` when it is missing or of an older schema: a consistent copy of the main index
- * (`VACUUM INTO` a unique temp file, then rename), so the next index run only parses what differs in the worktree.
+ * (`VACUUM INTO` a unique temp file, then a hard link), so the next index run only parses what differs in the worktree.
  * Writes meta.json. Never writes inside the worktree (P3 spec §6.3 step 4). Returns whether this call made the DB.
  */
 export function ensureOverlay(ws: Workspace): boolean {
@@ -64,19 +74,22 @@ export function ensureOverlay(ws: Workspace): boolean {
     try {
       const db = new DatabaseSync(mainDb, { readOnly: true });
       try {
+        db.exec('PRAGMA busy_timeout = 5000');
         db.exec(`VACUUM INTO ${sqlString(tmp)}`);
       } finally {
         db.close();
       }
-      // another process may have won the race: keep its copy
-      if (fs.existsSync(target)) fs.rmSync(tmp, { force: true });
-      else {
-        fs.renameSync(tmp, target);
+      // link, not rename: rename would replace a copy another process already opened (POSIX); EEXIST = it won
+      try {
+        fs.linkSync(tmp, target);
         created = true;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
       }
     } catch (e) {
-      fs.rmSync(tmp, { force: true });
       if (!fs.existsSync(target)) throw e;
+    } finally {
+      fs.rmSync(tmp, { force: true });
     }
   }
   if (readOverlayMeta(ov.dir) === null) {

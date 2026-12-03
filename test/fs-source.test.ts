@@ -229,3 +229,25 @@ describe('FsChangeSource on an overlay', () => {
     });
   }
 });
+
+describe('FsChangeSource on a monolith overlay (mount "")', () => {
+  for (const platform of [process.platform, 'linux'] as NodeJS.Platform[]) {
+    it(`sees top-level edits in the worktree (${platform})`, { timeout: 20000 }, async () => {
+      const root = path.join(tmpDir(), 'mono');
+      writeTree(root, {
+        '.graphtica/.keep': '',
+        '.git/HEAD': 'ref: refs/heads/main\n',
+        '.git/worktrees/x/commondir': '../..\n',
+        'pom.xml': '<project/>\n',
+        'src/main/java/A.java': cls('A'),
+      });
+      const wt = path.join(tmpDir(), 'mono-x');
+      writeTree(wt, { '.git': `gitdir: ${path.join(root, '.git', 'worktrees', 'x')}\n`, 'pom.xml': '<project/>\n', 'src/main/java/A.java': cls('A') });
+      const { waitFor } = await started(resolveWorkspace(wt), { platform });
+      fs.appendFileSync(path.join(wt, 'pom.xml'), '<!-- w -->\n');
+      expect(await waitFor('pom.xml')).toBe(true);
+      writeTree(wt, { 'payment/src/P.java': cls('P') });
+      expect(await waitFor('payment/src/P.java')).toBe(true);
+    });
+  }
+});

@@ -4,7 +4,7 @@ import { indexWorkspace } from '../indexer.js';
 import { diffAgainstIndex, type PendingChange } from '../pending.js';
 import { openStore } from '../store/store.js';
 import { indexDbPath, toWorkspace, type Workspace } from '../workspace.js';
-import { ensureOverlay } from '../overlay.js';
+import { ensureOverlay, overlayIndexed } from '../overlay.js';
 import { lockPath } from '../git.js';
 import { fileRules } from '../file-rules.js';
 import type { RepoInfo } from '../walker.js';
@@ -94,11 +94,11 @@ export class Refresher {
         this.sourceStarted = true;
       }
       // an overlay starts as a copy of the main index (P3 spec §6.3 step 4)
-      const created = ensureOverlay(this.ws);
+      ensureOverlay(this.ws);
       this.snapshot = await WorkspaceSnapshot.create(this.ws, fileRules());
       this.opts.source.updateRepos(this.snapshot.result().repos);
-      // a new overlay is indexed once even in manual mode: until then it would describe the main checkout
-      if (this.opts.mode === 'manual' && !created) {
+      // an overlay never indexed is indexed once even in manual mode: until then it describes the main checkout
+      if (this.opts.mode === 'manual' && overlayIndexed(this.ws)) {
         // changes made while the server was down: the first call diffs the whole workspace (spec §5.1 step 1)
         this.rescans.add('');
         return;

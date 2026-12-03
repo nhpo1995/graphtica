@@ -387,6 +387,8 @@ export async function indexWorkspace(target: string | Workspace, opts: IndexOpti
       const openapiMissing = mods.filter((m) => m.openApiGenerator && (genCount.get(ids.get(m.path)!) as { c: number }).c === 0).map((m) => m.path || '(root)');
       store.setMeta('openapi_missing', JSON.stringify(openapiMissing));
       store.setMeta('indexed_at', new Date().toISOString());
+      // a complete run over the worktree: the overlay no longer describes the main checkout (see overlayIndexed)
+      if (ws.overlay && only === null) store.setMeta('overlay_worktree', ws.overlay.worktree);
       store.setMeta('graphtica_version', GRAPHTICA_VERSION);
       store.setMeta('skipped_large', String(stats.skippedLarge));
       store.setMeta('index_started_at', String(startedAt));
