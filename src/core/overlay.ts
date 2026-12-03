@@ -44,11 +44,12 @@ const sqlString = (s: string) => `'${s.replace(/'/g, "''")}'`;
 /**
  * Create the overlay DB of `ws` when it is missing or of an older schema: a consistent copy of the main index
  * (`VACUUM INTO` a unique temp file, then rename), so the next index run only parses what differs in the worktree.
- * Writes meta.json. Never writes inside the worktree (P3 spec §6.3 step 4).
+ * Writes meta.json. Never writes inside the worktree (P3 spec §6.3 step 4). Returns whether this call made the DB.
  */
-export function ensureOverlay(ws: Workspace): void {
+export function ensureOverlay(ws: Workspace): boolean {
   const ov = ws.overlay;
-  if (!ov) return;
+  if (!ov) return false;
+  let created = false;
   const mainDb = indexDbPath(mainWorkspace(ws.root));
   if (readMeta(mainDb, 'indexed_at') === null) throw new Error(`No index yet. Run \`graphtica index\` in ${ws.root}.`);
   fs.mkdirSync(ov.dir, { recursive: true });
@@ -67,7 +68,10 @@ export function ensureOverlay(ws: Workspace): void {
       }
       // another process may have won the race: keep its copy
       if (fs.existsSync(target)) fs.rmSync(tmp, { force: true });
-      else fs.renameSync(tmp, target);
+      else {
+        fs.renameSync(tmp, target);
+        created = true;
+      }
     } catch (e) {
       fs.rmSync(tmp, { force: true });
       if (!fs.existsSync(target)) throw e;
@@ -77,4 +81,5 @@ export function ensureOverlay(ws: Workspace): void {
     const meta: OverlayMeta = { worktree: ov.worktree, repo: ov.repo, mount: ov.mount, root: ws.root, createdAt: new Date().toISOString() };
     fs.writeFileSync(path.join(ov.dir, META), JSON.stringify(meta, null, 2) + '\n');
   }
+  return created;
 }

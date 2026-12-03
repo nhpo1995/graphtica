@@ -5,6 +5,9 @@ import { FsChangeSource, normalizeEvent } from '../src/core/freshness/fs-source.
 import { walk } from '../src/core/walker.js';
 import { fileRules } from '../src/core/file-rules.js';
 import { tmpDir, writeTree } from './helpers.js';
+import type { Workspace } from '../src/core/workspace.js';
+import { resolveWorkspace } from '../src/core/root.js';
+import { overlayFixture, ORDER_PKG } from './overlay-helpers.js';
 
 const cls = (name: string) => `package a;\npublic class ${name} {}\n`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -30,7 +33,7 @@ afterEach(() => {
   for (const s of sources.splice(0)) s.stop();
 });
 
-async function started(root: string, opts?: ConstructorParameters<typeof FsChangeSource>[0]) {
+async function started(root: string | Workspace, opts?: ConstructorParameters<typeof FsChangeSource>[0]) {
   const paths: string[] = [];
   const rescans: string[] = [];
   const src = new FsChangeSource(opts);
@@ -208,4 +211,21 @@ describe('FsChangeSource, renamed folders with a dot in the name (review I3)', (
     expect(await waitFor('mod.v2/src/A.java')).toBe(true);
     expect(await waitFor('mod.v3/src/A.java')).toBe(true);
   });
+});
+
+describe('FsChangeSource on an overlay', () => {
+  for (const platform of [process.platform, 'linux'] as NodeJS.Platform[]) {
+    it(`maps worktree events to the mount and drops the replaced checkout (${platform})`, { timeout: 20000 }, async () => {
+      const { root, wt } = overlayFixture('outside');
+      const ws = resolveWorkspace(wt);
+      const { paths, waitFor } = await started(ws, { platform });
+      fs.appendFileSync(path.join(root, 'order-service', ORDER_PKG, 'OrderService.java'), '// main checkout\n');
+      await sleep(500);
+      expect(paths.filter((p) => p.startsWith('order-service/'))).toEqual([]);
+      fs.appendFileSync(path.join(wt, ORDER_PKG, 'OrderService.java'), '// worktree\n');
+      expect(await waitFor(`order-service/${ORDER_PKG}/OrderService.java`)).toBe(true);
+      fs.appendFileSync(path.join(root, 'user-service', 'pom.xml'), '<!-- x -->\n');
+      expect(await waitFor('user-service/pom.xml')).toBe(true);
+    });
+  }
 });
