@@ -35,11 +35,6 @@ F3a meets its target with a thin margin. Next levers, in order:
 - **Claude Code and worktrees.** Claude Code answers MCP `roots/list` with the launch dir and `--add-dir` dirs; entering a worktree does not change them. A subagent with `isolation: worktree` therefore has to pass `cwd`, which the skill and the MCP instructions tell it to do. Check in a real session that subagents do.
 - **Codex:** check whether Codex shows the MCP `instructions` to the model.
 
-### P3b — worktree overlay index (next PR)
-
-- Overlay index per worktree (P3 spec §6): created with `VACUUM INTO`, a walker with the worktree mounted, its own refresher and CODEMAP under `.graphtica/worktrees/<key>/`, cleanup, and paths relative to the worktree.
-- Answer from the overlay when `cwd` or MCP roots point into a worktree. Detection already ships in P3a: today such calls get the worktree message.
-
 ### From the P3 overall review (2026-12-01) — later
 
 Source: `docs/superpowers/reviews/2026-12-01-p3-overall-review.md`.
@@ -50,6 +45,9 @@ Source: `docs/superpowers/reviews/2026-12-01-p3-overall-review.md`.
 ### Worktrees — later
 
 - **Bare repo with several checkouts under the root:** none is indexed (P3a) and none gets an overlay (P3b needs a main checkout to mount). A session in one of them gets answers without that repo. Source: P3b plan Task 2.
+- **Overlay for a task spanning several repos:** an overlay replaces one repo (its mount). A session that edits worktrees of two repos at once gets each overlay separately, never both combined (P3 spec §2 "Không làm").
+- **Deleted worktree inside the root:** a `cwd` pointing at a removed worktree folder under the root resolves to the main index (the folder is just missing). Only a removed worktree outside any root gets the no-root hint. Source: P3b Task 8 ruling.
+- **Module and service directories in overlay output** (`service_map`, module lines) stay root-relative; only file `path:line` is shown relative to the worktree. Source: P3b Task 6 ruling.
 
 ### Not covered by the reviewer (spec items left open) — later
 

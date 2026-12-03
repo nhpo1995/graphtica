@@ -1,6 +1,6 @@
 # Graphtica P3 — Bản đồ luôn mới, worktree, tích hợp agent, đóng gói — Thiết kế
 
-> Ngày: 2026-12-01 · Trạng thái: đã chốt các câu hỏi ở §11 (2026-12-01), sẵn sàng viết plan
+> Ngày: 2026-12-01 · Trạng thái: P3a xong (PR #7, #8); P3b xong (plan `2026-12-03-graphtica-p3b-overlay.md`)
 > Spec gốc (ràng buộc): [`2026-11-30-graphtica-design.md`](2026-11-30-graphtica-design.md). Tài liệu này chi tiết hoá §13, §14, §15 cho P3 và **sửa** spec gốc ở những chỗ ghi rõ trong §9.
 > Backlog: [`docs/backlog.md`](../../backlog.md).
 > Ký hiệu **[call]** = quyết định của người viết thiết kế, có thể đổi. Phần còn lại người dùng đã chốt.
