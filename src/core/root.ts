@@ -24,13 +24,6 @@ export function findRoot(startDir: string): string | null {
   }
 }
 
-export class WorktreeError extends Error {
-  constructor(readonly worktree: string, readonly repo: string, readonly root: string) {
-    super(`This folder is a git worktree of ${repo}; the index at ${root} describes another checkout. Graphtica support for worktrees is coming (P3b).`);
-    this.name = 'WorktreeError';
-  }
-}
-
 function hasGraphticaDir(dir: string): boolean {
   const candidate = path.join(dir, GRAPHTICA_DIR);
   return fs.existsSync(candidate) && fs.statSync(candidate).isDirectory();
@@ -56,17 +49,6 @@ export function resolveWorkspace(startDir: string): Workspace {
     if (parent === dir) throw new NoRootError(path.resolve(startDir));
     dir = parent;
   }
-}
-
-/** Main root for `startDir`; a worktree is reported as a WorktreeError until overlays are answered (P3b, Task 7). */
-export function resolveRoot(startDir: string): string {
-  const ws = resolveWorkspace(startDir);
-  if (ws.overlay) throw new WorktreeError(ws.overlay.worktree, ws.overlay.repo, ws.root);
-  return ws.root;
-}
-
-export function requireRoot(startDir: string): string {
-  return resolveRoot(startDir);
 }
 
 export function initRoot(dir: string): { root: string; created: boolean } {

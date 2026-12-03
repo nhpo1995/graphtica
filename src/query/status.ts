@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Store } from '../core/store/store.js';
 import { codemapFingerprint, fingerprint } from '../core/codemap.js';
 import { refStats } from '../core/indexer.js';
-import { readBranch } from '../core/git.js';
+import { readBranch, readGitInfo } from '../core/git.js';
 import type { RepoInfo } from '../core/walker.js';
 import { codemapPath, toWorkspace, type Workspace } from '../core/workspace.js';
 
@@ -17,6 +17,8 @@ export function codemapState(target: string | Workspace, store: Store): 'fresh' 
 }
 
 export interface StatusExtra {
+  /** MCP only: the session folder line and, with several client roots, the roots lines */
+  session?: string[];
   /** MCP only: 'freshness: auto   watch: ok' */
   header?: string;
   /** files that differ from the index, per repo path ('' = root) */
@@ -54,10 +56,23 @@ function reposTable(store: Store, repos: RepoInfo[], pending: Map<string, number
   return ['repos:', ...lines];
 }
 
-export function status(root: string, store: Store, extra: StatusExtra = {}): string {
+/** First status lines: which index answers (P3 spec §6.6, §6.7). */
+export function indexLines(ws: Workspace): string[] {
+  if (!ws.overlay) return [`index: main  ${ws.root}`];
+  const ov = ws.overlay;
+  const git = readGitInfo(ov.worktree);
+  const branch = (git && readBranch(git.gitDir)) ?? '-';
+  return [`worktree: ${ov.worktree} (branch ${branch}) overlay of ${ws.root}, mount ${ov.mount || '(root)'}`, `codemap: ${codemapPath(ws)}`];
+}
+
+export function status(target: string | Workspace, store: Store, extra: StatusExtra = {}): string {
+  const ws = toWorkspace(target);
+  const root = ws.root;
   const r = refStats(store);
   const pct = r.total === 0 ? 100 : Math.round((r.resolved / r.total) * 1000) / 10;
   return [
+    ...indexLines(ws),
+    ...(extra.session ?? []),
     `root: ${root}`,
     `files: ${count(store, 'SELECT COUNT(*) AS c FROM files')}`,
     `modules: ${count(store, 'SELECT COUNT(*) AS c FROM modules')}`,
@@ -66,7 +81,7 @@ export function status(root: string, store: Store, extra: StatusExtra = {}): str
     `parse errors: ${count(store, 'SELECT COUNT(*) AS c FROM files WHERE parse_ok = 0')}`,
     `skipped large: ${store.getMeta('skipped_large') ?? '0'}`,
     `indexed at: ${store.getMeta('indexed_at') ?? 'never'}`,
-    `codemap: ${codemapState(root, store)}`,
+    `codemap: ${codemapState(ws, store)}`,
     `plugins: ${store.getMeta('plugins_enabled') || 'none'}`,
     `services: ${count(store, 'SELECT COUNT(*) AS c FROM modules WHERE service_name IS NOT NULL')}`,
     `endpoints: ${count(store, 'SELECT COUNT(*) AS c FROM endpoints')}`,
