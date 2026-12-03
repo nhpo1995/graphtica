@@ -1,6 +1,6 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import type { Store } from '../core/store/store.js';
+import { diskPath, toWorkspace, type Workspace } from '../core/workspace.js';
 import { truncate } from '../core/format.js';
 import { DEFAULT_LIMIT } from './common.js';
 
@@ -35,7 +35,7 @@ function labelAt(ranges: CommentRange[], line: number, col: number): string {
   return 'code';
 }
 
-export function search(root: string, store: Store, q: { query: string; regex?: boolean; scope?: Scope; glob?: string; limit?: number; offset?: number }): string {
+export function search(target: string | Workspace, store: Store, q: { query: string; regex?: boolean; scope?: Scope; glob?: string; limit?: number; offset?: number }): string {
   const scope = q.scope ?? 'code';
   let re: RegExp;
   try {
@@ -43,15 +43,18 @@ export function search(root: string, store: Store, q: { query: string; regex?: b
   } catch (e) {
     return `Invalid regex: ${(e as Error).message}`;
   }
+  const ws = toWorkspace(target);
   const globRe = q.glob ? globToRegExp(q.glob) : null;
   const files = store.db.prepare('SELECT id, path FROM files ORDER BY generated, path').all() as { id: number; path: string }[];
   const commentsOf = store.db.prepare('SELECT line_start, line_end, col_start, col_end, kind FROM comments WHERE file_id = ?');
   const results: string[] = [];
   for (const f of files) {
-    if (globRe && !globRe.test(f.path)) continue;
+    const shown = store.view.show(f.path);
+    // a glob may be written relative to the worktree or to the root
+    if (globRe && !globRe.test(f.path) && !globRe.test(shown)) continue;
     let text: string;
     try {
-      text = fs.readFileSync(path.join(root, f.path), 'utf8');
+      text = fs.readFileSync(diskPath(ws, f.path), 'utf8');
     } catch {
       continue;
     }
@@ -72,7 +75,7 @@ export function search(root: string, store: Store, q: { query: string; regex?: b
         }
         if (m[0].length === 0) re.lastIndex++;
       }
-      if (label !== null) results.push(`${f.path}:${i + 1}  [${label}]  ${lines[i].trim().slice(0, 200)}`);
+      if (label !== null) results.push(`${shown}:${i + 1}  [${label}]  ${lines[i].trim().slice(0, 200)}`);
     }
   }
   if (results.length === 0) return 'No matches.';

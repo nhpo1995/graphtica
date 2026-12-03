@@ -12,9 +12,15 @@ interface Entry { group: string; hops: number; fqn: string; lines: string[] }
 
 function startSet(store: Store, q: { file?: string; symbol?: string }): { label: string; ids: number[] } | string {
   if (q.file) {
+    // worktree- or root-relative input (P3 spec §6.5): exact readings first, then a unique suffix of the raw input
+    const readings = store.view.toStored(q.file);
     const f = q.file.replace(/\\/g, '/');
-    let rows = store.db.prepare('SELECT id, path FROM files WHERE path = ?').all(f) as { id: number; path: string }[];
-    if (!rows.length) rows = store.db.prepare("SELECT id, path FROM files WHERE path LIKE ? ESCAPE '\\' ORDER BY path").all(`%/${f.replace(/[\\%_]/g, (c) => `\\${c}`)}`) as { id: number; path: string }[];
+    let rows: { id: number; path: string }[] = [];
+    for (const r of readings) {
+      rows = store.db.prepare('SELECT id, show_path(path) AS path FROM files WHERE path = ?').all(r) as { id: number; path: string }[];
+      if (rows.length) break;
+    }
+    if (!rows.length) rows = store.db.prepare("SELECT id, show_path(path) AS path FROM files WHERE path LIKE ? ESCAPE '\\' ORDER BY path").all(`%/${f.replace(/[\\%_]/g, (c) => `\\${c}`)}`) as { id: number; path: string }[];
     if (!rows.length) return `No indexed file matches "${q.file}".`;
     if (rows.length > 1) return `Ambiguous file "${q.file}": ${rows.slice(0, 10).map((r) => r.path).join(', ')}`;
     const ids = (store.db.prepare("SELECT id FROM symbols WHERE file_id = ? AND kind IN ('method','constructor') ORDER BY line_start").all(rows[0].id) as { id: number }[]).map((r) => r.id);

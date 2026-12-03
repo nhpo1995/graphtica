@@ -121,3 +121,64 @@ export function storedPath(ws: Workspace, abs: string): string | null {
   if (ws.overlay && under(rel, ws.overlay.mount) && nestedCheckout(ws, rel) === null) return null;
   return rel;
 }
+
+/** How stored paths are shown to, and read from, the agent (P3 spec §6.5). */
+export interface PathView {
+  /** stored → shown, always `/` separators */
+  show(stored: string): string;
+  /** user input (W-relative, root-relative, `../x` from W, or absolute) → candidate stored paths, in that order */
+  toStored(input: string): string[];
+}
+
+const cleanInput = (input: string): string => {
+  let p = slash(input.trim());
+  while (p.startsWith('./')) p = p.slice(2);
+  while (p.endsWith('/') && p.length > 1) p = p.slice(0, -1);
+  return p;
+};
+
+export const identityView: PathView = {
+  show: (p) => p,
+  toStored: (input) => [cleanInput(input)],
+};
+
+/** Main index: stored paths as they are. Overlay: relative to the worktree W (spec §6.5). */
+export function pathView(ws: Workspace): PathView {
+  const ov = ws.overlay;
+  if (!ov) {
+    return {
+      show: (p) => p,
+      toStored: (input) => {
+        if (path.isAbsolute(input)) {
+          const s = storedPath(ws, input);
+          return s === null ? [] : [s];
+        }
+        return [cleanInput(input)];
+      },
+    };
+  }
+  // other services relative to W only when W sits in the parent of the root, else absolute (spec §6.5)
+  const relOk = relInside(path.dirname(ws.root), ov.worktree) !== null;
+  return {
+    show(stored) {
+      const disk = diskPath(ws, stored);
+      const inW = relInside(ov.worktree, disk);
+      if (inW !== null) return inW;
+      return relOk ? slash(path.relative(ov.worktree, disk)) : slash(disk);
+    },
+    toStored(input) {
+      const out: string[] = [];
+      const add = (s: string | null) => {
+        if (s !== null && !out.includes(s)) out.push(s);
+      };
+      if (path.isAbsolute(input)) {
+        add(storedPath(ws, input));
+        return out;
+      }
+      const p = cleanInput(input);
+      add(storedPath(ws, path.resolve(ov.worktree, p)));
+      if (!p.startsWith('..')) add(p);
+      return out;
+    },
+  };
+}

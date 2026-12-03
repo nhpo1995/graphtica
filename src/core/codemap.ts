@@ -5,7 +5,7 @@ import type { Store } from './store/store.js';
 import { compactSignature, estimateTokens } from './format.js';
 import { GRAPHTICA_VERSION } from './version.js';
 import { httpTargets, listServices, type ServiceRow } from '../query/service-map.js';
-import { codemapPath, toWorkspace, type Workspace } from './workspace.js';
+import { codemapPath, pathView, toWorkspace, type Workspace } from './workspace.js';
 
 export const DEFAULT_BUDGET_TOKENS = 2000;
 const MAX_METHODS = 5;
@@ -45,7 +45,7 @@ function moduleSection(store: Store, title = '## Modules', onlyNonServices = fal
 }
 
 function typeEntries(store: Store): TypeEntry[] {
-  const types = store.db.prepare(`SELECT s.id, s.kind, s.fqn, s.signature, f.path, s.line_start AS line, f.generated, fc.package AS pkg, f.module_id,
+  const types = store.db.prepare(`SELECT s.id, s.kind, s.fqn, s.signature, show_path(f.path) AS path, s.line_start AS line, f.generated, fc.package AS pkg, f.module_id,
       s.rank + COALESCE((SELECT SUM(m.rank) FROM symbols m WHERE m.parent_id = s.id), 0) AS score
     FROM symbols s JOIN files f ON f.id = s.file_id LEFT JOIN file_context fc ON fc.file_id = f.id
     WHERE s.kind IN ('class','interface','enum','record','annotation')`).all() as unknown as TypeRow[];
@@ -182,5 +182,13 @@ export function renderCodemap(store: Store, opts: { budgetTokens?: number } = {}
 }
 
 export function writeCodemap(target: string | Workspace, store: Store, opts: { budgetTokens?: number } = {}): void {
-  fs.writeFileSync(codemapPath(toWorkspace(target)), renderCodemap(store, opts));
+  const ws = toWorkspace(target);
+  // an overlay's CODEMAP shows paths as its tools do: relative to the worktree
+  const prev = store.view;
+  store.view = pathView(ws);
+  try {
+    fs.writeFileSync(codemapPath(ws), renderCodemap(store, opts));
+  } finally {
+    store.view = prev;
+  }
 }

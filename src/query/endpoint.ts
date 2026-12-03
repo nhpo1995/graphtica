@@ -59,7 +59,7 @@ class ChainPrinter {
     this.overriders = db.prepare("SELECT src_id AS id FROM refs WHERE kind = 'overrides' AND target_id = ? ORDER BY src_id");
     this.parentKind = db.prepare('SELECT p.kind FROM symbols s JOIN symbols p ON p.id = s.parent_id WHERE s.id = ?');
     this.kindOf = db.prepare('SELECT kind FROM symbols WHERE id = ?');
-    this.repoCalls = db.prepare(`SELECT DISTINCT r.receiver_type, r.target_name, r.line, f.path FROM refs r
+    this.repoCalls = db.prepare(`SELECT DISTINCT r.receiver_type, r.target_name, r.line, show_path(f.path) AS path FROM refs r
       JOIN symbols s ON s.id = r.src_id JOIN files f ON f.id = s.file_id
       WHERE r.src_id = ? AND r.kind = 'call' AND r.target_id IS NULL AND r.receiver_type IN (
         SELECT t.fqn FROM tags g JOIN symbols t ON t.id = g.symbol_id WHERE g.key = 'stereotype' AND g.value = 'repository')

@@ -3,7 +3,7 @@ import type { SymbolKind } from '../core/types.js';
 import { truncate } from '../core/format.js';
 import { DEFAULT_LIMIT, symLine, type SymRow } from './common.js';
 
-const COLUMNS = 's.id, s.kind, s.name, s.fqn, s.signature, f.path, s.line_start AS line, s.doc, s.parent_id, s.rank';
+const COLUMNS = 's.id, s.kind, s.name, s.fqn, s.signature, show_path(f.path) AS path, s.line_start AS line, s.doc, s.parent_id, s.rank';
 const FROM = 'symbols s JOIN files f ON f.id = s.file_id LEFT JOIN modules m ON m.id = f.module_id';
 
 /** Prefix matches (FTS) first, then names containing the query anywhere (e.g. "Service" → UserService). */

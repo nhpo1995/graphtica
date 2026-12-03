@@ -59,7 +59,7 @@ describe('stored paths reach the disk through diskPath (P3b)', () => {
   it('no source file joins the root with a stored path', () => {
     const src = path.join(here, '..', 'src');
     // still to be converted in later P3b tasks
-    const pending = new Set(['query/search.ts']);
+    const pending = new Set<string>();
     const bad: string[] = [];
     const visit = (dir: string) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
