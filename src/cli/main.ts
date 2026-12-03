@@ -4,7 +4,7 @@ import readline from 'node:readline/promises';
 import { Command } from 'commander';
 import { findRoot, initRoot, NoRootError, resolveWorkspace, GRAPHTICA_DIR } from '../core/root.js';
 import { codemapPath, indexDbPath, pathView, storedPath, type Workspace } from '../core/workspace.js';
-import { ensureOverlay } from '../core/overlay.js';
+import { ensureOverlay, pruneOverlays } from '../core/overlay.js';
 import { readGitInfo } from '../core/git.js';
 import { indexWorkspace, type IndexStats } from '../core/indexer.js';
 import { IndexVersionError, openStore } from '../core/store/store.js';
@@ -71,6 +71,8 @@ program.command('init').argument('[dir]', 'workspace root (the parent folder of 
  */
 async function workspaceOf(dir: string, profile?: string): Promise<Workspace> {
   const ws = resolveWorkspace(dir);
+  // a run at the main root drops overlays of removed worktrees (P3 spec §6.8)
+  if (!ws.overlay) pruneOverlays(ws.root);
   if (ensureOverlay(ws)) await indexWorkspace(ws, { profile, deadline: Date.now() + CLI_BUSY_WAIT_MS });
   return ws;
 }

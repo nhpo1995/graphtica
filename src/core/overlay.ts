@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { indexDbPath, mainWorkspace, type Workspace } from './workspace.js';
+import { GRAPHTICA_DIR, indexDbPath, mainWorkspace, type Workspace } from './workspace.js';
+import { readGitInfo } from './git.js';
+import { byCodeUnit } from './format.js';
 import { SCHEMA_VERSION } from './store/store.js';
 
 /** `<overlay dir>/meta.json`: which worktree the overlay describes (P3 spec §6.1). */
@@ -82,4 +84,63 @@ export function ensureOverlay(ws: Workspace): boolean {
     fs.writeFileSync(path.join(ov.dir, META), JSON.stringify(meta, null, 2) + '\n');
   }
   return created;
+}
+
+export interface OverlayEntry { key: string; dir: string; meta: OverlayMeta | null; bytes: number }
+
+function sizeOf(dir: string): number {
+  let total = 0;
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      try {
+        total += fs.statSync(path.join(dir, name)).size;
+      } catch { /* gone meanwhile */ }
+    }
+  } catch { /* gone */ }
+  return total;
+}
+
+/** Overlay indexes under `<root>/.graphtica/worktrees/`, sorted by key. */
+export function listOverlays(root: string): OverlayEntry[] {
+  const base = path.join(root, GRAPHTICA_DIR, 'worktrees');
+  let names: string[];
+  try {
+    names = fs.readdirSync(base, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch {
+    return [];
+  }
+  return names.sort(byCodeUnit).map((key) => {
+    const dir = path.join(base, key);
+    return { key, dir, meta: readOverlayMeta(dir), bytes: sizeOf(dir) };
+  });
+}
+
+/** Whether the overlay still describes a live linked worktree of the same repo. */
+function isLive(meta: OverlayMeta | null): boolean {
+  if (meta === null) return false;
+  const git = readGitInfo(meta.worktree);
+  return git !== null && git.kind === 'worktree' && git.mainWorktree !== null && path.resolve(git.mainWorktree) === path.resolve(meta.repo);
+}
+
+const isYoung = (dir: string): boolean => {
+  try {
+    return Date.now() - fs.statSync(dir).mtimeMs < 60_000;
+  } catch {
+    return false;
+  }
+};
+
+/** Delete overlays whose worktree is gone (or no longer a worktree of that repo); returns their keys (spec §6.8). */
+export function pruneOverlays(root: string): string[] {
+  const removed: string[] = [];
+  for (const o of listOverlays(root)) {
+    if (isLive(o.meta)) continue;
+    // no meta.json yet: maybe another process is creating it right now
+    if (o.meta === null && isYoung(o.dir)) continue;
+    try {
+      fs.rmSync(o.dir, { recursive: true, force: true });
+      removed.push(o.key);
+    } catch { /* in use on Windows: the next run tries again */ }
+  }
+  return removed;
 }

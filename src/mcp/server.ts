@@ -5,7 +5,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { dbPath, NoRootError, resolveWorkspace } from '../core/root.js';
 import { indexDbPath, pathView, type Workspace } from '../core/workspace.js';
-import { ensureOverlay } from '../core/overlay.js';
+import { ensureOverlay, pruneOverlays } from '../core/overlay.js';
 import { IndexVersionError, openStore, type Store } from '../core/store/store.js';
 import { GRAPHTICA_VERSION } from '../core/version.js';
 import { Refresher } from '../core/freshness/refresher.js';
@@ -162,7 +162,10 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
   server.server.oninitialized = () => {
     session.attach();
     const target = workspaceOrHint(startDir);
-    if ('ws' in target) refresherFor(target.ws);
+    if (!('ws' in target)) return;
+    // a run at the main root drops overlays of removed worktrees (P3 spec §6.8)
+    if (!target.ws.overlay) pruneOverlays(target.ws.root);
+    refresherFor(target.ws);
   };
   server.server.onclose = () => {
     for (const e of refreshers.values()) e.r.stop();

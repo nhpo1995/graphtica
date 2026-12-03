@@ -4,6 +4,7 @@ import type { Store } from '../core/store/store.js';
 import { codemapFingerprint, fingerprint } from '../core/codemap.js';
 import { refStats } from '../core/indexer.js';
 import { readBranch, readGitInfo } from '../core/git.js';
+import { listOverlays } from '../core/overlay.js';
 import type { RepoInfo } from '../core/walker.js';
 import { codemapPath, toWorkspace, type Workspace } from '../core/workspace.js';
 
@@ -56,6 +57,14 @@ function reposTable(store: Store, repos: RepoInfo[], pending: Map<string, number
   return ['repos:', ...lines];
 }
 
+/** Main index only: the worktree overlays kept under .graphtica/worktrees/ (P3 spec §6.8). */
+function overlayLines(ws: Workspace): string[] {
+  if (ws.overlay) return [];
+  const list = listOverlays(ws.root);
+  if (list.length === 0) return [];
+  return ['worktree overlays:', ...list.map((o) => `  ${o.key}  ${o.meta?.worktree ?? '?'}  ${(o.bytes / 1024 / 1024).toFixed(1)} MB`)];
+}
+
 /** First status lines: which index answers (P3 spec §6.6, §6.7). */
 export function indexLines(ws: Workspace): string[] {
   if (!ws.overlay) return [`index: main  ${ws.root}`];
@@ -91,6 +100,7 @@ export function status(target: string | Workspace, store: Store, extra: StatusEx
       (m) => `warning: ${m} uses openapi-generator but no generated sources are indexed — build the project to index them`),
     ...readJson<string[]>(store, 'bare_conflicts', []).map(
       (c) => `warning: several checkouts of ${c} under the root — none indexed; keep one checkout or open the session in it`),
+    ...overlayLines(ws),
     ...(extra.header ? [extra.header] : []),
     ...(extra.repos ? reposTable(store, extra.repos, extra.pendingByRepo ?? new Map()) : []),
   ].join('\n');
