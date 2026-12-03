@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readGitInfo } from './git.js';
+import { GRAPHTICA_DIR, mainWorkspace, overlayFor, type Workspace } from './workspace.js';
 
-export const GRAPHTICA_DIR = '.graphtica';
+export { GRAPHTICA_DIR } from './workspace.js';
 
 export class NoRootError extends Error {
   constructor(dir: string) {
@@ -36,25 +37,32 @@ function hasGraphticaDir(dir: string): boolean {
 }
 
 /**
- * Root for a command or tool call started in `startDir` (P3 spec §5.4).
- * Walking up, a linked worktree met before any `.graphtica/` never borrows the main checkout's index:
- * the root is looked up from the worktree's main checkout and reported as a WorktreeError.
+ * Workspace for a command or tool call started in `startDir` (P3 spec §6.3).
+ * Walking up, the first `.graphtica/` gives the main workspace. A linked worktree met before it gives an overlay:
+ * the root is looked up from the worktree's main checkout, and the mount is that checkout. A worktree of a bare
+ * repo has no main checkout and is walked past like a plain folder (P3a: its single checkout is in the main index).
  */
-export function resolveRoot(startDir: string): string {
+export function resolveWorkspace(startDir: string): Workspace {
   let dir = path.resolve(startDir);
   for (;;) {
-    if (hasGraphticaDir(dir)) return dir;
+    if (hasGraphticaDir(dir)) return mainWorkspace(dir);
     const git = readGitInfo(dir);
-    if (git !== null && git.kind === 'worktree') {
-      const repo = git.mainWorktree ?? git.commonDir;
-      const root = findRoot(git.mainWorktree ?? path.dirname(git.commonDir));
+    if (git !== null && git.kind === 'worktree' && git.mainWorktree !== null) {
+      const root = findRoot(git.mainWorktree);
       if (root === null) throw new NoRootError(path.resolve(startDir));
-      throw new WorktreeError(dir, repo, root);
+      return { root, overlay: overlayFor(root, dir, git.mainWorktree) };
     }
     const parent = path.dirname(dir);
     if (parent === dir) throw new NoRootError(path.resolve(startDir));
     dir = parent;
   }
+}
+
+/** Main root for `startDir`; a worktree is reported as a WorktreeError until overlays are answered (P3b, Task 7). */
+export function resolveRoot(startDir: string): string {
+  const ws = resolveWorkspace(startDir);
+  if (ws.overlay) throw new WorktreeError(ws.overlay.worktree, ws.overlay.repo, ws.root);
+  return ws.root;
 }
 
 export function requireRoot(startDir: string): string {

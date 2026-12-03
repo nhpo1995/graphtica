@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { Command } from 'commander';
-import { dbPath, initRoot, NoRootError, requireRoot, GRAPHTICA_DIR, WorktreeError } from '../core/root.js';
+import { dbPath, findRoot, initRoot, NoRootError, requireRoot, GRAPHTICA_DIR, WorktreeError } from '../core/root.js';
+import { readGitInfo } from '../core/git.js';
 import { indexWorkspace, type IndexStats } from '../core/indexer.js';
 import { IndexVersionError, openStore } from '../core/store/store.js';
 import { renderCodemap, writeCodemap, DEFAULT_BUDGET_TOKENS } from '../core/codemap.js';
@@ -49,6 +50,13 @@ program.name('graphtica').description('Local code map for AI coding agents').ver
 program.command('init').argument('[dir]', 'workspace root (the parent folder of your repos)', '.')
   .option('--gitignore', 'add .graphtica/ to .gitignore without asking')
   .action(async (dir: string, o: { gitignore?: boolean }) => {
+    const git = readGitInfo(path.resolve(dir));
+    if (git?.kind === 'worktree' && git.mainWorktree !== null) {
+      // a worktree gets an overlay of the main index; never write .graphtica/ into it (P3 spec §6.3)
+      const root = findRoot(git.mainWorktree) ?? git.mainWorktree;
+      process.stderr.write(`This folder is a git worktree of ${git.mainWorktree}; run graphtica in ${root} — worktrees get their own overlay index automatically.\n`);
+      process.exit(1);
+    }
     const r = initRoot(dir);
     console.log(r.created ? `Initialized Graphtica in ${r.root}` : `Graphtica already initialized in ${r.root}`);
     await addToGitignore(r.root, !!o.gitignore);

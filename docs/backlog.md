@@ -47,6 +47,10 @@ Source: `docs/superpowers/reviews/2026-12-01-p3-overall-review.md`.
 - **Build-system plugin — after MVP, or when a second language lands.** P3a moves file names into plugin-declared `FileRules` (P3 spec §5.10), but `src/core/modules.ts` still parses `pom.xml` / `build.gradle` itself. Move module discovery behind a plugin interface so Node (`package.json`), Python (`pyproject.toml`) or .NET (`*.csproj`) can add modules without touching core.
 - **Nudge hook (optional) — decide after the P4 benchmark.** A Claude Code `PreToolUse` hook on `Grep`/`Read` that reminds the agent to use the Graphtica tools first. It is advisory only: capped per session, never blocks, and does not refresh the map, so it does not reopen the "no hooks" decision (P3 spec §4.2). The idea comes from graphify v8's `hook-guard`. Build it only if the benchmark shows agents skipping the tools.
 
+### Worktrees — later
+
+- **Bare repo with several checkouts under the root:** none is indexed (P3a) and none gets an overlay (P3b needs a main checkout to mount). A session in one of them gets answers without that repo. Source: P3b plan Task 2.
+
 ### Not covered by the reviewer (spec items left open) — later
 
 - Receivers `RestOperations`, `KafkaOperations` and `ReplyingKafkaTemplate` are not detected. These are missing edges, not wrong ones.
