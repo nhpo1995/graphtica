@@ -3,6 +3,7 @@ import { readGitInfo } from './git.js';
 import path from 'node:path';
 import { byCodeUnit, trimTrailingSlashes } from './format.js';
 import type { FileRules } from './types.js';
+import { diskPath, toWorkspace, type Workspace } from './workspace.js';
 import {
   walk, startState, withGitignore, decideFile, MAX_FILE_BYTES,
   type RepoInfo, type WalkedFile, type WalkResult,
@@ -32,10 +33,11 @@ export class WorkspaceSnapshot {
   private worktrees = new Set<string>();
   private bare: string[] = [];
 
-  private constructor(private readonly root: string, private readonly rules: FileRules) {}
+  private constructor(private readonly ws: Workspace, private readonly rules: FileRules) {}
 
-  static async create(root: string, rules: FileRules): Promise<WorkspaceSnapshot> {
-    const s = new WorkspaceSnapshot(path.resolve(root), rules);
+  static async create(target: string | Workspace, rules: FileRules): Promise<WorkspaceSnapshot> {
+    const ws = toWorkspace(target);
+    const s = new WorkspaceSnapshot({ ...ws, root: path.resolve(ws.root) }, rules);
     await s.rescan('');
     return s;
   }
@@ -45,7 +47,7 @@ export class WorkspaceSnapshot {
     const dir = norm(dirRel);
     this.dropUnder(dir);
     if (this.inSkippedWorktree(dir)) return;
-    const w = await walk(this.root, this.rules, { under: dir });
+    const w = await walk(this.ws, this.rules, { under: dir });
     for (const f of w.files) this.files.set(f.path, f);
     for (const p of w.skippedLarge) this.large.add(p);
     for (const r of w.repos) this.repos.set(r.path, r);
@@ -77,7 +79,7 @@ export class WorkspaceSnapshot {
       }
       let st;
       try {
-        st = await fs.stat(path.join(this.root, p));
+        st = await fs.stat(diskPath(this.ws, p));
       } catch {
         this.dropUnder(p);
         continue;
@@ -95,7 +97,7 @@ export class WorkspaceSnapshot {
       this.large.delete(p);
       if (!st.isFile()) continue;
       const dir = dirOf(p);
-      const state = await startState(this.root, dir, this.rules);
+      const state = await startState(this.ws, dir, this.rules);
       if (state === null) continue;
       const matchers = await withGitignore(state.abs, state.rel, state.matchers);
       if (!decideFile(p, name, matchers, state.generated, this.rules)) continue;
@@ -103,7 +105,7 @@ export class WorkspaceSnapshot {
         this.large.add(p);
         continue;
       }
-      this.files.set(p, { path: p, absPath: path.join(this.root, p), size: st.size, mtimeMs: Math.floor(st.mtimeMs), generated: state.generated });
+      this.files.set(p, { path: p, absPath: diskPath(this.ws, p), size: st.size, mtimeMs: Math.floor(st.mtimeMs), generated: state.generated });
     }
   }
 
@@ -123,7 +125,7 @@ export class WorkspaceSnapshot {
     for (let i = 1; i < parts.length; i++) {
       const dir = parts.slice(0, i).join('/');
       if (this.repos.has(dir)) continue;
-      const git = readGitInfo(path.join(this.root, dir));
+      const git = readGitInfo(diskPath(this.ws, dir));
       if (git !== null && git.kind === 'worktree') return dir;
     }
     return null;
@@ -131,7 +133,7 @@ export class WorkspaceSnapshot {
 
   private async exactName(dir: string, name: string): Promise<boolean> {
     try {
-      return (await fs.readdir(path.join(this.root, dir))).includes(name);
+      return (await fs.readdir(diskPath(this.ws, dir))).includes(name);
     } catch {
       return false;
     }

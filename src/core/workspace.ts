@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 
 export const GRAPHTICA_DIR = '.graphtica';
@@ -61,4 +62,62 @@ export function codemapPath(ws: Workspace): string {
 
 export function toWorkspace(x: string | Workspace): Workspace {
   return typeof x === 'string' ? mainWorkspace(x) : x;
+}
+
+const slash = (p: string) => p.replace(/\\/g, '/');
+const under = (p: string, dir: string): boolean => dir === '' || p === dir || p.startsWith(dir + '/');
+const hasDotGit = (abs: string): boolean => fs.existsSync(path.join(abs, '.git'));
+
+/** Inside the overlay's mount: the nearest dir strictly below the mount that is a checkout on the main disk, or null. */
+function nestedCheckout(ws: Workspace, rel: string): string | null {
+  const mount = ws.overlay!.mount;
+  const parts = rel.split('/');
+  const start = mount === '' ? 1 : mount.split('/').length + 1;
+  for (let i = start; i <= parts.length; i++) {
+    const dir = parts.slice(0, i).join('/');
+    if (hasDotGit(path.join(ws.root, dir))) return dir;
+  }
+  return null;
+}
+
+/** Whether stored path `rel` is served from the worktree W (under the mount, outside a nested checkout). */
+export function inWorktree(ws: Workspace, rel: string): boolean {
+  if (!ws.overlay) return false;
+  return under(rel, ws.overlay.mount) && nestedCheckout(ws, rel) === null;
+}
+
+/**
+ * Stored path → absolute path on disk. Under an overlay's mount that is W, except inside a checkout nested in R's
+ * main checkout (a repo inside the parent repo), whose files keep coming from the main disk (P3 spec §6.2).
+ */
+export function diskPath(ws: Workspace, rel: string): string {
+  if (inWorktree(ws, rel)) {
+    const mount = ws.overlay!.mount;
+    const sub = mount === '' ? rel : rel.slice(mount.length + 1);
+    return sub === '' ? ws.overlay!.worktree : path.join(ws.overlay!.worktree, sub);
+  }
+  return rel === '' ? ws.root : path.join(ws.root, rel);
+}
+
+function relInside(base: string, abs: string): string | null {
+  const r = path.relative(base, abs);
+  if (r === '') return '';
+  if (r.startsWith('..') || path.isAbsolute(r)) return null;
+  return slash(r);
+}
+
+/** Absolute path → stored path; null outside the workspace, or in R's main checkout that W replaces. */
+export function storedPath(ws: Workspace, abs: string): string | null {
+  const a = path.resolve(abs);
+  if (ws.overlay) {
+    const inW = relInside(ws.overlay.worktree, a);
+    if (inW !== null) {
+      const mount = ws.overlay.mount;
+      return mount === '' ? inW : inW === '' ? mount : `${mount}/${inW}`;
+    }
+  }
+  const rel = relInside(ws.root, a);
+  if (rel === null) return null;
+  if (ws.overlay && under(rel, ws.overlay.mount) && nestedCheckout(ws, rel) === null) return null;
+  return rel;
 }
