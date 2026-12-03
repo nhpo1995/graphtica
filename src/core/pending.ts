@@ -4,6 +4,7 @@ import type { Store } from './store/store.js';
 import type { WalkResult, WalkedFile } from './walker.js';
 import { languageFor } from '../lang/registry.js';
 import { GRAPHTICA_DIR } from './root.js';
+import { toWorkspace, type Workspace } from './workspace.js';
 import { byCodeUnit, trimTrailingSlashes } from './format.js';
 // the indexer's content hash (change detection, not security): pending must compare with exactly what it stored
 import { contentHash as sha1 } from './indexer.js';
@@ -30,7 +31,8 @@ function readMeta<T>(store: Store, key: string, fallback: T): T {
  * Config / build files and `.graphtica/rules.yaml`: compared by size|mtime with meta `aux_files`.
  * `candidates` limits the check to those paths (a directory covers everything under it); absent → the whole walk.
  */
-export function diffAgainstIndex(root: string, store: Store, walked: WalkResult, candidates?: Iterable<string>): PendingChange[] {
+export function diffAgainstIndex(target: string | Workspace, store: Store, walked: WalkResult, candidates?: Iterable<string>): PendingChange[] {
+  const root = toWorkspace(target).root;
   const only = candidates ? [...new Set([...candidates].map((p) => trimTrailingSlashes(p.replace(/\\/g, '/'))))] : null;
   // a candidate names a file or a directory (everything under it)
   const want = (p: string) => only === null || only.some((c) => c === '' || p === c || p.startsWith(c + '/'));

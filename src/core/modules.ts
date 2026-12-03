@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { diskPath, toWorkspace, type Workspace } from './workspace.js';
 import path from 'node:path';
 import { XMLParser } from 'fast-xml-parser';
 import type { WalkedFile } from './walker.js';
@@ -21,9 +22,9 @@ const dirOf = (p: string): string => (p.includes('/') ? p.slice(0, p.lastIndexOf
 const join = (a: string, b: string): string => (a === '' ? b : b === '' ? a : `${a}/${b}`);
 const asArray = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 
-function read(root: string, rel: string): string {
+function read(ws: Workspace, rel: string): string {
   try {
-    return fs.readFileSync(path.join(root, rel), 'utf8');
+    return fs.readFileSync(diskPath(ws, rel), 'utf8');
   } catch {
     return '';
   }
@@ -33,8 +34,8 @@ interface Raw { path: string; buildTool: 'maven' | 'gradle'; name: string; group
 
 const OPENAPI = /openapi-generator|org\.openapi\.generator/;
 
-function parseMaven(root: string, rel: string, dir: string): Raw {
-  const text = read(root, rel);
+function parseMaven(ws: Workspace, rel: string, dir: string): Raw {
+  const text = read(ws, rel);
   const xml = new XMLParser({ ignoreAttributes: true }).parse(text) as any;
   const project = xml?.project ?? {};
   const group = project.groupId ?? project.parent?.groupId ?? null;
@@ -46,12 +47,12 @@ function parseMaven(root: string, rel: string, dir: string): Raw {
     })
     .filter((d) => d.artifact !== '');
   return {
-    path: dir, buildTool: 'maven', name: String(project.artifactId ?? (path.basename(dir) || path.basename(root))), group: ownGroup, artifactDeps: deps, projectDeps: [],
+    path: dir, buildTool: 'maven', name: String(project.artifactId ?? (path.basename(dir) || path.basename(ws.root))), group: ownGroup, artifactDeps: deps, projectDeps: [],
     external: deps.map((d) => `${d.group ?? ''}:${d.artifact}`), openApi: OPENAPI.test(text),
   };
 }
 
-function settingsOf(root: string, dir: string, settingsDirs: Set<string>): string | null {
+function settingsOf(dir: string, settingsDirs: Set<string>): string | null {
   let d: string | null = dir;
   while (d !== null) {
     if (settingsDirs.has(d)) return d;
@@ -60,11 +61,11 @@ function settingsOf(root: string, dir: string, settingsDirs: Set<string>): strin
   return null;
 }
 
-function rootProjectName(root: string, settingsDir: string, files: Set<string>): string | null {
+function rootProjectName(ws: Workspace, settingsDir: string, files: Set<string>): string | null {
   for (const f of ['settings.gradle', 'settings.gradle.kts']) {
     const rel = join(settingsDir, f);
     if (!files.has(rel)) continue;
-    const m = read(root, rel).match(/rootProject\.name\s*=\s*['"]([^'"]+)['"]/);
+    const m = read(ws, rel).match(/rootProject\.name\s*=\s*['"]([^'"]+)['"]/);
     if (m) return m[1];
   }
   return null;
@@ -74,7 +75,8 @@ function gradlePath(settingsDir: string, projectPath: string): string {
   return join(settingsDir, projectPath.replace(/^:/, '').split(':').filter(Boolean).join('/'));
 }
 
-export function discoverModules(root: string, files: WalkedFile[]): ModuleInfo[] {
+export function discoverModules(target: string | Workspace, files: WalkedFile[]): ModuleInfo[] {
+  const ws = toWorkspace(target);
   const paths = new Set(files.map((f) => f.path));
   const settingsDirs = new Set(files.filter((f) => /(^|\/)settings\.gradle(\.kts)?$/.test(f.path)).map((f) => dirOf(f.path)));
   const raws = new Map<string, Raw>();
@@ -83,17 +85,17 @@ export function discoverModules(root: string, files: WalkedFile[]): ModuleInfo[]
     const base = f.path.slice(f.path.lastIndexOf('/') + 1);
     const dir = dirOf(f.path);
     if (base === 'pom.xml') {
-      raws.set(dir, parseMaven(root, f.path, dir));
+      raws.set(dir, parseMaven(ws, f.path, dir));
     } else if ((base === 'build.gradle' || base === 'build.gradle.kts' || base.startsWith('settings.gradle')) && !raws.has(dir)) {
-      const sd = settingsOf(root, dir, settingsDirs);
-      const name = (sd === dir ? rootProjectName(root, dir, paths) : null) ?? (path.basename(dir) || path.basename(root));
+      const sd = settingsOf(dir, settingsDirs);
+      const name = (sd === dir ? rootProjectName(ws, dir, paths) : null) ?? (path.basename(dir) || path.basename(ws.root));
       const projectDeps: string[] = [];
       const external: string[] = [];
       let openApi = false;
       for (const bf of ['build.gradle', 'build.gradle.kts']) {
         const rel = join(dir, bf);
         if (!paths.has(rel)) continue;
-        const text = read(root, rel);
+        const text = read(ws, rel);
         if (OPENAPI.test(text)) openApi = true;
         for (const m of text.matchAll(/['"]([\w.-]+):([\w.-]+)(:[^'"]*)?['"]/g)) external.push(`${m[1]}:${m[2]}`);
         for (const m of text.matchAll(/project\s*\(\s*(?:path\s*[:=]\s*)?['"](:[^'"]*)['"]/g)) {

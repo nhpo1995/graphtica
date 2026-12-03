@@ -24,6 +24,13 @@ const U = 'src/main/java/com/shop/user';
 export const ORDER_MAIN: Record<string, string> = {
   'pom.xml': POM('order-service'),
   'src/main/resources/application.yml': YML('order-service', 8080),
+  [`${O}/OrderApplication.java`]: `package com.shop.order;
+
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class OrderApplication {}
+`,
   [`${O}/OrderController.java`]: `package com.shop.order;
 
 import org.springframework.web.bind.annotation.*;
@@ -102,6 +109,13 @@ public class NewOrderController {
 export const USER: Record<string, string> = {
   'pom.xml': POM('user-service'),
   'src/main/resources/application.yml': YML('user-service', 8081),
+  [`${U}/UserApplication.java`]: `package com.shop.user;
+
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class UserApplication {}
+`,
   [`${U}/UserController.java`]: `package com.shop.user;
 
 import org.springframework.web.bind.annotation.*;

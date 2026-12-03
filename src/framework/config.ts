@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { diskPath, toWorkspace, type Workspace } from '../core/workspace.js';
 import path from 'node:path';
 import { parseAllDocuments } from 'yaml';
 import { ANY_SEGMENT } from '../core/paths.js';
@@ -95,7 +96,8 @@ function splitPlaceholder(body: string): { key: string; def: string | null } {
   return { key: body.trim(), def: null };
 }
 
-export function loadModuleConfig(root: string, files: string[], opts: ConfigOptions = {}): ModuleConfig {
+export function loadModuleConfig(target: string | Workspace, files: string[], opts: ConfigOptions = {}): ModuleConfig {
+  const ws = toWorkspace(target);
   const base: Layer = new Map();
   const profiles = new Map<string, Layer>();
   const layerFor = (p: string | null): Layer => {
@@ -113,7 +115,7 @@ export function loadModuleConfig(root: string, files: string[], opts: ConfigOpti
   for (const rel of usable) {
     let text: string;
     try {
-      text = fs.readFileSync(path.join(root, rel), 'utf8');
+      text = fs.readFileSync(diskPath(ws, rel), 'utf8');
     } catch {
       continue;
     }

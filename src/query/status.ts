@@ -5,11 +5,12 @@ import { codemapFingerprint, fingerprint } from '../core/codemap.js';
 import { refStats } from '../core/indexer.js';
 import { readBranch } from '../core/git.js';
 import type { RepoInfo } from '../core/walker.js';
+import { codemapPath, toWorkspace, type Workspace } from '../core/workspace.js';
 
 const count = (store: Store, sql: string): number => (store.db.prepare(sql).get() as { c: number }).c;
 
-export function codemapState(root: string, store: Store): 'fresh' | 'stale' | 'missing' {
-  const p = path.join(root, 'CODEMAP.md');
+export function codemapState(target: string | Workspace, store: Store): 'fresh' | 'stale' | 'missing' {
+  const p = codemapPath(toWorkspace(target));
   if (!fs.existsSync(p)) return 'missing';
   const fp = codemapFingerprint(fs.readFileSync(p, 'utf8'));
   return fp === fingerprint(store) ? 'fresh' : 'stale';

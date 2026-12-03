@@ -5,6 +5,7 @@ import type { Store } from './store/store.js';
 import { compactSignature, estimateTokens } from './format.js';
 import { GRAPHTICA_VERSION } from './version.js';
 import { httpTargets, listServices, type ServiceRow } from '../query/service-map.js';
+import { codemapPath, toWorkspace, type Workspace } from './workspace.js';
 
 export const DEFAULT_BUDGET_TOKENS = 2000;
 const MAX_METHODS = 5;
@@ -180,6 +181,6 @@ export function renderCodemap(store: Store, opts: { budgetTokens?: number } = {}
   return out + '\n';
 }
 
-export function writeCodemap(root: string, store: Store, opts: { budgetTokens?: number } = {}): void {
-  fs.writeFileSync(path.join(root, 'CODEMAP.md'), renderCodemap(store, opts));
+export function writeCodemap(target: string | Workspace, store: Store, opts: { budgetTokens?: number } = {}): void {
+  fs.writeFileSync(codemapPath(toWorkspace(target)), renderCodemap(store, opts));
 }

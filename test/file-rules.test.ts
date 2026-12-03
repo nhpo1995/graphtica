@@ -54,3 +54,26 @@ describe('file rules come from plugins', () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe('stored paths reach the disk through diskPath (P3b)', () => {
+  it('no source file joins the root with a stored path', () => {
+    const src = path.join(here, '..', 'src');
+    // still to be converted in later P3b tasks
+    const pending = new Set(['core/freshness/fs-source.ts', 'query/search.ts']);
+    const bad: string[] = [];
+    const visit = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) visit(p);
+        else if (p.endsWith('.ts')) {
+          const rel = path.relative(src, p).split(path.sep).join('/');
+          if (pending.has(rel)) continue;
+          const text = fs.readFileSync(p, 'utf8');
+          if (/path\.join\((this\.)?root, (rel|f\.path|p|dir)\)/.test(text)) bad.push(rel);
+        }
+      }
+    };
+    visit(src);
+    expect(bad).toEqual([]);
+  });
+});
