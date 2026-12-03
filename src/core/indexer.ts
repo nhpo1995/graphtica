@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { dbPath, GRAPHTICA_DIR } from './root.js';
+import { GRAPHTICA_DIR } from './root.js';
+import { codemapPath, indexDbPath, toWorkspace, type Workspace } from './workspace.js';
 import { walk, type WalkedFile, type WalkResult } from './walker.js';
 import { readBranch } from './git.js';
 import { discoverModules, moduleForFile } from './modules.js';
@@ -87,8 +88,8 @@ async function initLanguages(): Promise<void> {
   initialized = true;
 }
 
-function syncModules(store: Store, root: string, files: WalkedFile[]) {
-  const mods = discoverModules(root, files);
+function syncModules(store: Store, ws: Workspace, files: WalkedFile[]) {
+  const mods = discoverModules(ws, files);
   const ids = new Map<string, number>();
   // parents first so parent ids exist
   for (const m of [...mods].sort((a, b) => a.path.length - b.path.length)) {
@@ -172,17 +173,19 @@ export function refStats(store: Store): { total: number; resolved: number } {
   return { total: r.total, resolved: r.resolved ?? 0 };
 }
 
-export async function indexWorkspace(root: string, opts: IndexOptions = {}): Promise<IndexStats> {
+export async function indexWorkspace(target: string | Workspace, opts: IndexOptions = {}): Promise<IndexStats> {
   const t0 = Date.now();
   await initLanguages();
-  const store = openStore(dbPath(root));
+  const ws = toWorkspace(target);
+  const root = ws.root;
+  const store = openStore(indexDbPath(ws));
   try {
     const stats: IndexStats = { added: 0, changed: 0, removed: 0, unchanged: 0, parseErrors: 0, skippedLarge: 0, refsTotal: 0, refsResolved: 0, ms: 0 };
 
     const rules = fileRules();
     // taken before any file is read: a file modified after this stays pending even if this run read it (manual mode)
     const startedAt = Date.now();
-    const w = opts.walked ?? await walk(root, rules);
+    const w = opts.walked ?? await walk(ws, rules);
     stats.skippedLarge = w.skippedLarge.length;
     const sources = w.files.filter((f) => languageFor(f.path) !== null);
     const only = opts.onlyPaths ? new Set(opts.onlyPaths.map((p) => p.replace(/\\/g, '/'))) : null;
@@ -235,7 +238,7 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
 
       // --full: wipe inside the same transaction so a failure keeps the previous index
       if (opts.full) store.db.exec('DELETE FROM files; DELETE FROM module_deps; DELETE FROM modules;');
-      const { mods, ids } = syncModules(store, root, w.files);
+      const { mods, ids } = syncModules(store, ws, w.files);
       const moduleIdOf = (p: string): number | null => {
         const m = moduleForFile(mods, p);
         return m ? ids.get(m.path) ?? null : null;
@@ -373,9 +376,9 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       }
       // framework layer: recomputed fully whenever sources, modules, config, user rules or profile changed
       const configWalked = w.files.filter((f) => isConfigFile(rules, f.path.slice(f.path.lastIndexOf('/') + 1)));
-      const ffp = frameworkFingerprint(root, configWalked, opts.profile);
+      const ffp = frameworkFingerprint(ws, configWalked, opts.profile);
       if (modulesChanged || stats.added + stats.changed + stats.removed > 0 || store.getMeta('framework_fp') !== ffp) {
-        runFrameworks(store, root, configWalked.map((f) => f.path), { profile: opts.profile, modules: mods });
+        runFrameworks(store, ws, configWalked.map((f) => f.path), { profile: opts.profile, modules: mods });
         store.setMeta('framework_fp', ffp);
         frameworkRan = true;
       }
@@ -384,6 +387,8 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       const openapiMissing = mods.filter((m) => m.openApiGenerator && (genCount.get(ids.get(m.path)!) as { c: number }).c === 0).map((m) => m.path || '(root)');
       store.setMeta('openapi_missing', JSON.stringify(openapiMissing));
       store.setMeta('indexed_at', new Date().toISOString());
+      // a complete run over the worktree: the overlay no longer describes the main checkout (see overlayIndexed)
+      if (ws.overlay && only === null) store.setMeta('overlay_worktree', ws.overlay.worktree);
       store.setMeta('graphtica_version', GRAPHTICA_VERSION);
       store.setMeta('skipped_large', String(stats.skippedLarge));
       store.setMeta('index_started_at', String(startedAt));
@@ -401,7 +406,7 @@ export async function indexWorkspace(root: string, opts: IndexOptions = {}): Pro
       await retryWhileBusy(() => {
         const dirty = anyChange || store.getMeta('derived_dirty') === '1';
         if (dirty) computeRanks(store);
-        if (dirty || !fs.existsSync(path.join(root, 'CODEMAP.md'))) writeCodemap(root, store);
+        if (dirty || !fs.existsSync(codemapPath(ws))) writeCodemap(ws, store);
         store.setMeta('derived_dirty', '0');
       }, opts.deadline);
     }

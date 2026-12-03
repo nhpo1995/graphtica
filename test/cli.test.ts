@@ -68,3 +68,30 @@ describe('cli (P2)', () => {
     expect(cli(['index', '--profile', 'prod'], root).code).toBe(0);
   });
 });
+
+describe('cli init in a git worktree', () => {
+  it('refuses and writes nothing in the worktree', () => {
+    const parent = path.join(tmpDir(), 'parent');
+    const files: Record<string, string> = {
+      '.graphtica/.keep': '',
+      'order-service/.git/HEAD': 'ref: refs/heads/main\n',
+      'order-service/.git/worktrees/t/commondir': '../..\n',
+      'order-service-t/.git': 'gitdir: ../order-service/.git/worktrees/t\n',
+    };
+    for (const [p, c] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(parent, p)), { recursive: true });
+      fs.writeFileSync(path.join(parent, p), c);
+    }
+    const wt = path.join(parent, 'order-service-t');
+    const r = cli(['init'], wt);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`This folder is a git worktree of ${path.join(parent, 'order-service')}; run graphtica in ${parent}`);
+    expect(fs.readdirSync(wt)).toEqual(['.git']);
+    // a folder inside the worktree is refused too (review Minor 3)
+    fs.mkdirSync(path.join(wt, 'sub'));
+    const sub = cli(['init'], path.join(wt, 'sub'));
+    expect(sub.code).toBe(1);
+    expect(sub.err).toContain(`is inside the git worktree ${wt} of ${path.join(parent, 'order-service')}; run graphtica in ${parent}`);
+    expect(fs.readdirSync(path.join(wt, 'sub'))).toEqual([]);
+  });
+});

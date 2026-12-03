@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import type { Extracted } from '../types.js';
+import { identityView, type PathView } from '../workspace.js';
 
 export const SCHEMA_VERSION = 2;
 
@@ -19,10 +20,22 @@ function removeDbFiles(p: string): void {
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(p + suffix, { force: true });
 }
 
+/** The index was built by a newer Graphtica: it is left alone instead of being deleted (backlog, P3a review). */
+export class IndexVersionError extends Error {
+  constructor(dbPath: string, readonly stored: number) {
+    super(`Index at ${dbPath} was built by a newer Graphtica (schema ${stored}); upgrade graphtica or delete .graphtica/.`);
+    this.name = 'IndexVersionError';
+  }
+}
+
 export function openStore(dbPath: string): Store {
   let db = new DatabaseSync(dbPath);
   if (dbPath !== ':memory:') {
     const v = storedVersion(db);
+    if (v !== null && Number(v) > SCHEMA_VERSION) {
+      db.close();
+      throw new IndexVersionError(dbPath, Number(v));
+    }
     if (v !== null && v !== String(SCHEMA_VERSION)) {
       db.close();
       removeDbFiles(dbPath);
@@ -33,6 +46,8 @@ export function openStore(dbPath: string): Store {
   if (dbPath !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   db.exec(loadSchema());
   const store = new Store(db);
+  // queries print file paths through show_path(), so an overlay can show them relative to its worktree (P3 spec §6.5)
+  db.function('show_path', { deterministic: true }, (p) => (typeof p === 'string' ? store.view.show(p) : p));
   if (store.getMeta('schema_version') === null) store.setMeta('schema_version', String(SCHEMA_VERSION));
   return store;
 }
@@ -45,6 +60,9 @@ export interface NewFile {
 }
 
 export class Store {
+  /** how stored paths are shown and parsed; set by the MCP server / CLI for an overlay */
+  view: PathView = identityView;
+
   constructor(public db: DatabaseSync) {}
 
   close(): void {

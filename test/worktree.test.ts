@@ -5,7 +5,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { walk } from '../src/core/walker.js';
 import { fileRules } from '../src/core/file-rules.js';
-import { resolveRoot, WorktreeError, NoRootError, dbPath } from '../src/core/root.js';
+import { resolveWorkspace, NoRootError, dbPath } from '../src/core/root.js';
+import { mainWorkspace } from '../src/core/workspace.js';
 import { indexWorkspace } from '../src/core/indexer.js';
 import { openStore } from '../src/core/store/store.js';
 import { createMcpServer } from '../src/mcp/server.js';
@@ -37,9 +38,6 @@ function parentWorkspace(): string {
   });
   return parent;
 }
-
-const message = (wt: string, repo: string, root: string) =>
-  `This folder is a git worktree of ${repo}; the index at ${root} describes another checkout. Graphtica support for worktrees is coming (P3b).`;
 
 beforeAll(async () => {
   await javaPlugin.init();
@@ -93,21 +91,21 @@ describe('walker skips linked worktrees', () => {
   });
 });
 
-describe('resolveRoot', () => {
-  it('rejects a worktree inside the root with the exact message', () => {
+describe('resolveWorkspace', () => {
+  it('maps a worktree inside the root to an overlay of the main checkout', () => {
     const parent = parentWorkspace();
-    const wt = path.join(parent, 'order-service-task1', 'src');
-    expect(() => resolveRoot(wt)).toThrow(WorktreeError);
-    expect(() => resolveRoot(wt)).toThrow(message(wt, path.join(parent, 'order-service'), parent));
-    expect(resolveRoot(path.join(parent, 'order-service', 'src'))).toBe(parent);
+    const ws = resolveWorkspace(path.join(parent, 'order-service-task1', 'src'));
+    expect(ws.root).toBe(parent);
+    expect(ws.overlay!.mount).toBe('order-service');
+    expect(resolveWorkspace(path.join(parent, 'order-service', 'src'))).toEqual(mainWorkspace(parent));
   });
 
-  it('rejects the .claude worktree of the parent repo', () => {
+  it('maps the .claude worktree of the parent repo to an overlay with mount ""', () => {
     const parent = parentWorkspace();
-    expect(() => resolveRoot(path.join(parent, '.claude', 'worktrees', 'x', 'order-service'))).toThrow(message('', parent, parent));
+    expect(resolveWorkspace(path.join(parent, '.claude', 'worktrees', 'x', 'order-service')).overlay!.mount).toBe('');
   });
 
-  it('rejects a worktree outside the root whose main checkout is indexed', () => {
+  it('maps a worktree outside the root whose main checkout is indexed', () => {
     const parent = parentWorkspace();
     const outside = path.join(tmpDir(), 'wt-outside');
     writeTree(parent, {
@@ -115,23 +113,25 @@ describe('resolveRoot', () => {
       'order-service/.git/worktrees/out/commondir': '../..\n',
     });
     writeTree(outside, { '.git': `gitdir: ${path.join(parent, 'order-service', '.git', 'worktrees', 'out')}\n`, 'src/A.java': cls('a', 'A') });
-    expect(() => resolveRoot(path.join(outside, 'src'))).toThrow(message('', path.join(parent, 'order-service'), parent));
+    const ws = resolveWorkspace(path.join(outside, 'src'));
+    expect(ws.root).toBe(parent);
+    expect(ws.overlay!.worktree).toBe(outside);
   });
 
   it('keeps NoRootError when nothing is indexed', () => {
-    expect(() => resolveRoot(tmpDir())).toThrow(NoRootError);
+    expect(() => resolveWorkspace(tmpDir())).toThrow(NoRootError);
   });
 
   it('accepts a worktree that has its own .graphtica', () => {
     const parent = parentWorkspace();
     const wt = path.join(parent, 'order-service-task1');
     fs.mkdirSync(path.join(wt, '.graphtica'));
-    expect(resolveRoot(path.join(wt, 'src'))).toBe(wt);
+    expect(resolveWorkspace(path.join(wt, 'src'))).toEqual(mainWorkspace(wt));
   });
 });
 
 describe('mcp in a worktree', () => {
-  it('answers with the worktree message instead of throwing', async () => {
+  it('answers from the worktree overlay instead of the main checkout', async () => {
     const parent = parentWorkspace();
     await indexWorkspace(parent);
     const server = createMcpServer(path.join(parent, 'order-service-task1'));
@@ -140,6 +140,6 @@ describe('mcp in a worktree', () => {
     const client = new Client({ name: 't', version: '0' });
     await client.connect(b);
     const r: any = await client.callTool({ name: 'status', arguments: {} });
-    expect(r.content[0].text).toBe(message('', path.join(parent, 'order-service'), parent));
+    expect(r.content[0].text).toContain(`worktree: ${path.join(parent, 'order-service-task1')} (branch task1) overlay of ${parent}, mount order-service`);
   });
 });

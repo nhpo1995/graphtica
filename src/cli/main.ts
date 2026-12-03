@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { Command } from 'commander';
-import { dbPath, initRoot, NoRootError, requireRoot, GRAPHTICA_DIR, WorktreeError } from '../core/root.js';
+import { findRoot, initRoot, NoRootError, resolveWorkspace, GRAPHTICA_DIR } from '../core/root.js';
+import { codemapPath, indexDbPath, pathView, storedPath, type Workspace } from '../core/workspace.js';
+import { ensureOverlay, overlayIndexed, pruneOverlays } from '../core/overlay.js';
+import { readGitInfo } from '../core/git.js';
 import { indexWorkspace, type IndexStats } from '../core/indexer.js';
-import { openStore } from '../core/store/store.js';
+import { IndexVersionError, openStore } from '../core/store/store.js';
 import { renderCodemap, writeCodemap, DEFAULT_BUDGET_TOKENS } from '../core/codemap.js';
 import { status } from '../query/status.js';
 import { refreshDerived } from '../core/derived.js';
@@ -46,45 +49,79 @@ async function addToGitignore(dir: string, force: boolean): Promise<void> {
 const program = new Command();
 program.name('graphtica').description('Local code map for AI coding agents').version(GRAPHTICA_VERSION);
 
+/** The linked worktree holding `dir` (itself or an ancestor), up to the first folder with .graphtica/. */
+function enclosingWorktree(dir: string): { dir: string; main: string } | null {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, GRAPHTICA_DIR))) return null;
+    const git = readGitInfo(d);
+    if (git?.kind === 'worktree' && git.mainWorktree !== null) return { dir: d, main: git.mainWorktree };
+    if (path.dirname(d) === d) return null;
+  }
+}
+
 program.command('init').argument('[dir]', 'workspace root (the parent folder of your repos)', '.')
   .option('--gitignore', 'add .graphtica/ to .gitignore without asking')
   .action(async (dir: string, o: { gitignore?: boolean }) => {
+    // a worktree gets an overlay of the main index; never write .graphtica/ into it or below it (P3 spec §6.3)
+    const wt = enclosingWorktree(path.resolve(dir));
+    if (wt !== null) {
+      const root = findRoot(wt.main) ?? wt.main;
+      const where = wt.dir === path.resolve(dir) ? 'This folder is a git worktree' : `This folder is inside the git worktree ${wt.dir}`;
+      process.stderr.write(`${where} of ${wt.main}; run graphtica in ${root} — worktrees get their own overlay index automatically.\n`);
+      process.exit(1);
+    }
     const r = initRoot(dir);
     console.log(r.created ? `Initialized Graphtica in ${r.root}` : `Graphtica already initialized in ${r.root}`);
     await addToGitignore(r.root, !!o.gitignore);
     console.log('Next: graphtica index');
   });
 
+/**
+ * Workspace of `dir`: the main index, or the overlay of a git worktree (P3 spec §6). A new overlay is indexed once
+ * right away, so no command answers from a bare copy of the main index.
+ */
+async function workspaceOf(dir: string, profile?: string): Promise<Workspace> {
+  const ws = resolveWorkspace(dir);
+  // a run at the main root drops overlays of removed worktrees (P3 spec §6.8)
+  if (!ws.overlay) pruneOverlays(ws.root);
+  ensureOverlay(ws);
+  if (!overlayIndexed(ws)) await indexWorkspace(ws, { profile, deadline: Date.now() + CLI_BUSY_WAIT_MS });
+  return ws;
+}
+
+const codemapDir = (ws: Workspace): string => path.dirname(codemapPath(ws));
+
 program.command('index').argument('[dir]', 'any folder inside the workspace', '.')
   .option('--full', 'rebuild the index from scratch')
   .option('--profile <name>', 'Spring profile whose config values are primary')
   .action(async (dir: string, o: { full?: boolean; profile?: string }) => {
-    const root = requireRoot(dir);
-    console.log(fmt(await indexWorkspace(root, { full: !!o.full, profile: o.profile, deadline: Date.now() + CLI_BUSY_WAIT_MS })));
-    console.log(`CODEMAP.md written to ${root}`);
+    const ws = await workspaceOf(dir, o.profile);
+    console.log(fmt(await indexWorkspace(ws, { full: !!o.full, profile: o.profile, deadline: Date.now() + CLI_BUSY_WAIT_MS })));
+    console.log(`CODEMAP.md written to ${codemapDir(ws)}`);
   });
 
 program.command('update').argument('<files...>', 'files to reindex')
   .option('--profile <name>', 'Spring profile whose config values are primary')
   .action(async (files: string[], o: { profile?: string }) => {
-    const root = requireRoot(process.cwd());
-    const rel = files.map((f) => path.relative(root, path.resolve(f)).split(path.sep).join('/'));
-    console.log(fmt(await indexWorkspace(root, { onlyPaths: rel, profile: o.profile, deadline: Date.now() + CLI_BUSY_WAIT_MS })));
+    const ws = await workspaceOf(process.cwd(), o.profile);
+    const rel = files.map((f) => storedPath(ws, path.resolve(f))).filter((p): p is string => p !== null);
+    console.log(fmt(await indexWorkspace(ws, { onlyPaths: rel, profile: o.profile, deadline: Date.now() + CLI_BUSY_WAIT_MS })));
   });
 
 program.command('map').argument('[dir]', 'any folder inside the workspace', '.')
   .option('--budget <tokens>', 'token budget', String(DEFAULT_BUDGET_TOKENS))
   .option('--stdout', 'print instead of writing CODEMAP.md')
-  .action((dir: string, o: { budget: string; stdout?: boolean }) => {
-    const root = requireRoot(dir);
-    const store = openStore(dbPath(root));
+  .action(async (dir: string, o: { budget: string; stdout?: boolean }) => {
+    const ws = await workspaceOf(dir);
+    const store = openStore(indexDbPath(ws));
+    store.view = pathView(ws);
     try {
-      refreshDerived(root, store);
+      refreshDerived(ws, store);
       const budgetTokens = Number(o.budget);
       if (o.stdout) process.stdout.write(renderCodemap(store, { budgetTokens }));
       else {
-        writeCodemap(root, store, { budgetTokens });
-        console.log(`CODEMAP.md written to ${root}`);
+        writeCodemap(ws, store, { budgetTokens });
+        console.log(`CODEMAP.md written to ${codemapDir(ws)}`);
       }
     } finally {
       store.close();
@@ -93,14 +130,14 @@ program.command('map').argument('[dir]', 'any folder inside the workspace', '.')
 
 program.command('status').argument('[dir]', 'any folder inside the workspace', '.')
   .action(async (dir: string) => {
-    const root = requireRoot(dir);
-    const w = await walk(root, fileRules());
-    const store = openStore(dbPath(root));
+    const ws = await workspaceOf(dir);
+    const w = await walk(ws, fileRules());
+    const store = openStore(indexDbPath(ws));
     try {
-      refreshDerived(root, store);
+      refreshDerived(ws, store);
       const pendingByRepo = new Map<string, number>();
-      for (const c of diffAgainstIndex(root, store, w)) pendingByRepo.set(c.repo, (pendingByRepo.get(c.repo) ?? 0) + 1);
-      console.log(status(root, store, { pendingByRepo, repos: w.repos }));
+      for (const c of diffAgainstIndex(ws, store, w)) pendingByRepo.set(c.repo, (pendingByRepo.get(c.repo) ?? 0) + 1);
+      console.log(status(ws, store, { pendingByRepo, repos: w.repos }));
     } finally {
       store.close();
     }
@@ -112,7 +149,7 @@ program.command('setup').argument('<agent>', 'claude or codex').argument('[dir]'
   .option('--yes', 'with --write: do not ask')
   .action(async (agent: string, dir: string, o: { write?: boolean; yes?: boolean }) => {
     if (agent !== 'claude' && agent !== 'codex') throw new Error(`setup: agent must be claude or codex, got ${agent}`);
-    const root = requireRoot(dir);
+    const root = resolveWorkspace(dir).root;
     console.log(setupText(agent, root));
     if (!o.write) return;
     const file = path.join(root, agent === 'claude' ? 'CLAUDE.md' : 'AGENTS.md');
@@ -153,7 +190,7 @@ program.command('mcp').argument('[dir]', 'any folder inside the workspace', '.')
   });
 
 program.parseAsync(process.argv).catch((e: unknown) => {
-  if (e instanceof NoRootError || e instanceof WorktreeError) {
+  if (e instanceof NoRootError || e instanceof IndexVersionError) {
     process.stderr.write(`${e.message}\n`);
     process.exit(1);
   }

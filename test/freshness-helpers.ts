@@ -18,7 +18,7 @@ export class FakeSource implements ChangeSource {
   repos: RepoInfo[] = [];
   updates = 0;
   constructor(private readonly startWith: Promise<void> = Promise.resolve()) {}
-  async start(_root: string, repos: RepoInfo[], sink: ChangeSink): Promise<void> {
+  async start(_ws: unknown, repos: RepoInfo[], sink: ChangeSink): Promise<void> {
     this.sink = sink;
     this.repos = repos;
     await this.startWith;

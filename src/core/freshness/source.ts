@@ -1,4 +1,5 @@
 import type { RepoInfo } from '../walker.js';
+import type { Workspace } from '../workspace.js';
 
 export type WatchState = { kind: 'ok' } | { kind: 'off' } | { kind: 'degraded'; reason: string };
 
@@ -11,7 +12,7 @@ export interface ChangeSink {
 }
 
 export interface ChangeSource {
-  start(root: string, repos: RepoInfo[], sink: ChangeSink): Promise<void>;
+  start(ws: string | Workspace, repos: RepoInfo[], sink: ChangeSink): Promise<void>;
   /** repos appeared or disappeared: adjust the git watchers */
   updateRepos(repos: RepoInfo[]): void;
   stop(): void;

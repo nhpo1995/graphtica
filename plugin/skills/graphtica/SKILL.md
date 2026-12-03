@@ -9,7 +9,7 @@ Graphtica indexes this Java / Spring workspace and answers relationship question
 
 ## Start of a session
 1. Call `status` once. It refreshes the map and shows repos, branches and whether anything is pending.
-2. Then read `CODEMAP.md` at the workspace root: services, endpoints and the most-referenced classes.
+2. Then read the `CODEMAP.md` that `status` names (`codemap:` line, or the workspace root): services, endpoints and the most-referenced classes.
 
 ## Before reading or grepping code
 - `find_symbol` to locate a class or method; `symbol_context` for its definition, callers and callees.
@@ -27,6 +27,7 @@ Graphtica indexes this Java / Spring workspace and answers relationship question
 - A first line `⚠ index is updating`: retry shortly.
 
 ## Git worktrees and subagents
-- Working inside a git worktree (for example a subagent with `isolation: worktree`): pass `cwd` = your working folder on every Graphtica tool call.
+- Working inside a git worktree (for example a subagent with `isolation: worktree`): pass `cwd` = your working folder on every Graphtica tool call. Answers then come from the worktree's own map (paths relative to the worktree), and `status` names its CODEMAP.
+- After switching into a worktree, call `status` again.
 - When you hand code work to a subagent, put this rule in its prompt: "use the graphtica tools before grep or reading files; pass cwd if you work in a worktree".
 - Broad exploration that needs many tool calls can be delegated to a subagent to keep your context small.

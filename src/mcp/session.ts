@@ -41,6 +41,11 @@ export class SessionTracker {
     return { dir: path.resolve(this.startDir), source: 'server start', rootsSupported: this.rootsSupported };
   }
 
+  /** Every root the client reported, as last seen. */
+  allRoots(): string[] {
+    return [...this.roots];
+  }
+
   private refresh(): void {
     const p = this.server.listRoots()
       .then((r) => {

@@ -28,8 +28,8 @@ async function parentWorkspace(): Promise<string> {
   return parent;
 }
 
-const worktreeMessage = (parent: string) =>
-  `This folder is a git worktree of ${path.join(parent, 'order-service')}; the index at ${parent} describes another checkout. Graphtica support for worktrees is coming (P3b).`;
+/** a find_symbol answer from the overlay of order-service-task1 shows its paths relative to the worktree */
+const fromOverlay = 'class a.Order  src/main/java/a/Order.java:';
 
 async function connect(startDir: string, roots: string[] | null) {
   const server = createMcpServer(startDir, { source: () => new NoWatchSource() });
@@ -56,23 +56,23 @@ describe('session folder from MCP roots', () => {
     const { client } = await connect(parent, [path.join(parent, 'order-service')]);
     expect(text(await client.callTool({ name: 'find_symbol', arguments: { query: 'Order' } }))).toContain('order-service/src/main/java/a/Order.java');
     const st = text(await client.callTool({ name: 'status', arguments: {} }));
-    expect(st.split('\n')[0]).toBe(`session folder: ${path.join(parent, 'order-service')} (roots)`);
+    expect(st.split('\n')[1]).toBe(`session folder: ${path.join(parent, 'order-service')} (roots)`);
   });
 
-  it('switches to the worktree message after roots/list_changed', async () => {
+  it('switches to the worktree overlay after roots/list_changed', async () => {
     const parent = await parentWorkspace();
     const { client, state } = await connect(parent, [path.join(parent, 'order-service')]);
     await client.callTool({ name: 'find_symbol', arguments: { query: 'Order' } });
     state.roots = [path.join(parent, 'order-service-task1')];
     await client.sendRootsListChanged();
-    expect(text(await client.callTool({ name: 'find_symbol', arguments: { query: 'Order' } }))).toBe(worktreeMessage(parent));
+    expect(text(await client.callTool({ name: 'find_symbol', arguments: { query: 'Order' } }))).toContain(fromOverlay);
   });
 
   it('cwd wins over roots; a relative cwd resolves against the start dir', async () => {
     const parent = await parentWorkspace();
     const { client } = await connect(parent, [path.join(parent, 'order-service')]);
-    expect(text(await client.callTool({ name: 'find_symbol', arguments: { query: 'Order', cwd: path.join(parent, 'order-service-task1') } }))).toBe(worktreeMessage(parent));
-    expect(text(await client.callTool({ name: 'find_symbol', arguments: { query: 'Order', cwd: 'order-service-task1/src' } }))).toBe(worktreeMessage(parent));
+    expect(text(await client.callTool({ name: 'find_symbol', arguments: { query: 'Order', cwd: path.join(parent, 'order-service-task1') } }))).toContain(fromOverlay);
+    expect(text(await client.callTool({ name: 'find_symbol', arguments: { query: 'Order', cwd: 'order-service-task1/src' } }))).toContain(fromOverlay);
   });
 });
 
@@ -80,10 +80,10 @@ describe('session folder without roots', () => {
   it('uses cwd when given, else the start dir, and says roots were not reported', async () => {
     const parent = await parentWorkspace();
     const { client } = await connect(parent, null);
-    expect(text(await client.callTool({ name: 'find_symbol', arguments: { query: 'Order', cwd: path.join(parent, 'order-service-task1') } }))).toBe(worktreeMessage(parent));
+    expect(text(await client.callTool({ name: 'find_symbol', arguments: { query: 'Order', cwd: path.join(parent, 'order-service-task1') } }))).toContain(fromOverlay);
     expect(text(await client.callTool({ name: 'find_symbol', arguments: { query: 'Order' } }))).toContain('Order.java');
     const st = text(await client.callTool({ name: 'status', arguments: {} }));
-    expect(st.split('\n')[0]).toBe(`session folder: ${parent} (client did not report roots)`);
+    expect(st.split('\n')[1]).toBe(`session folder: ${parent} (client did not report roots)`);
   });
 
   it('every tool accepts an optional cwd', async () => {

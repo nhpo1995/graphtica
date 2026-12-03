@@ -6,6 +6,7 @@ import { fileRules } from '../file-rules.js';
 import { readGitInfo } from '../git.js';
 import { ALWAYS_SKIP, decideDir, decideFile, startState, withGitignore, type Matcher, type RepoInfo } from '../walker.js';
 import { GRAPHTICA_DIR } from '../root.js';
+import { diskPath, inWorktree, storedPath, toWorkspace, type Workspace } from '../workspace.js';
 import { trimTrailingSlashes } from '../format.js';
 import type { ChangeSink, ChangeSource, WatchState } from './source.js';
 
@@ -40,6 +41,7 @@ type WatchFn = typeof fs.watch;
  */
 export class FsChangeSource implements ChangeSource {
   private root = '';
+  private ws: Workspace = { root: '', overlay: null };
   private sink: ChangeSink | null = null;
   private rules: FileRules = fileRules();
   private repos: RepoInfo[] = [];
@@ -55,11 +57,15 @@ export class FsChangeSource implements ChangeSource {
     this.watchFn = opts.watchFn ?? fs.watch;
   }
 
-  async start(root: string, repos: RepoInfo[], sink: ChangeSink): Promise<void> {
-    this.root = path.resolve(root);
+  async start(target: string | Workspace, repos: RepoInfo[], sink: ChangeSink): Promise<void> {
+    const ws = toWorkspace(target);
+    this.root = path.resolve(ws.root);
+    this.ws = { ...ws, root: this.root };
     this.sink = sink;
     if (this.platform === 'darwin' || this.platform === 'win32') {
       this.watchTree(this.root, true);
+      // an overlay also watches its worktree, wherever it lives (P3 spec §6.4)
+      if (ws.overlay) this.watchTree(ws.overlay.worktree, true);
     } else {
       await this.watchDirsUnder('');
     }
@@ -101,7 +107,7 @@ export class FsChangeSource implements ChangeSource {
       const w = this.watchFn(abs, { recursive, persistent: false }, listener as any);
       w.on('error', (e: NodeJS.ErrnoException) => {
         // overflow or the directory went away: whatever happened below it is unknown now
-        const rel = relTo(this.root, abs);
+        const rel = this.toStored(abs) ?? '';
         this.sink?.rescan(under(rel, '.git') ? '' : this.repoOf(rel));
         if (e.code !== 'ENOENT' && e.code !== 'EPERM') this.st = { kind: 'degraded', reason: e.code ?? 'watch error' };
         w.close();
@@ -146,27 +152,37 @@ export class FsChangeSource implements ChangeSource {
   private async watchDirsUnder(rel: string): Promise<void> {
     const state = await this.dirState(rel);
     if (state === null) return;
-    const abs = rel === '' ? this.root : path.join(this.root, rel);
-    let entries;
+    const abs = diskPath(this.ws, rel);
+    const overlay = this.ws.overlay;
+    const isMount = overlay !== null && rel === overlay.mount;
+    let entries: fs.Dirent[] | null;
     try {
       entries = await fsp.readdir(abs, { withFileTypes: true });
     } catch {
-      return;
+      entries = null;
     }
+    // under an overlay's mount, R's main checkout may hold nested checkouts (served from the main disk) in dirs
+    // the worktree lacks: list those dirs too, without watching the main checkout itself
+    const fromMain = overlay !== null && inWorktree(this.ws, rel) ? await this.mainDirs(rel) : [];
+    if (entries === null && fromMain.length === 0) return;
     // a linked worktree of a main checkout is never indexed; a bare repo's checkouts are (the walker decides conflicts)
-    if (rel !== '' && entries.some((e) => e.name === '.git')) {
+    if (entries !== null && rel !== '' && !isMount && entries.some((e) => e.name === '.git')) {
       const git = readGitInfo(abs);
       if (git?.kind === 'worktree' && git.mainWorktree !== null) return;
     }
-    this.watchTree(abs, false);
-    for (const e of entries) {
-      if (!e.isDirectory()) continue;
+    if (entries !== null) this.watchTree(abs, false);
+    const names = new Set<string>();
+    const dirs = [...(entries ?? []).filter((e) => e.isDirectory()).map((e) => e.name), ...fromMain];
+    for (const name of dirs) {
+      if (names.has(name)) continue;
+      names.add(name);
+      const e = { name };
       const d = decideDir(rel, e.name, state.matchers, state.generated, this.rules);
       if (d.kind === 'skip') continue;
       const child = rel === '' ? e.name : `${rel}/${e.name}`;
       if (d.kind === 'build') {
         // watch the build dir itself too: its generated child may be created later (annotation processors)
-        this.watchTree(path.join(this.root, child), false);
+        this.watchTree(diskPath(this.ws, child), false);
         await this.watchDirsUnder(`${child}/${d.child}`);
       } else {
         await this.watchDirsUnder(child);
@@ -179,7 +195,7 @@ export class FsChangeSource implements ChangeSource {
     let p = this.dirCache.get(rel);
     if (!p) {
       p = (async () => {
-        const s = await startState(this.root, rel, this.rules);
+        const s = await startState(this.ws, rel, this.rules);
         if (s === null) return null;
         return { matchers: await withGitignore(s.abs, s.rel, s.matchers), generated: s.generated };
       })();
@@ -195,7 +211,8 @@ export class FsChangeSource implements ChangeSource {
   private async onEvent(watchedAbs: string, ev: string, name: string | Buffer | null): Promise<void> {
     const sink = this.sink;
     if (!sink) return;
-    const n = normalizeEvent(this.root, watchedAbs, name);
+    const n = this.event(watchedAbs, name);
+    if (n === null) return;
     if ('rescan' in n) {
       sink.rescan(this.repoOf(n.rescan));
       return;
@@ -239,7 +256,7 @@ export class FsChangeSource implements ChangeSource {
     // not a wanted file: a directory created, deleted or renamed?
     let isDir: boolean | null = null;
     try {
-      isDir = (await fsp.stat(path.join(this.root, rel))).isDirectory();
+      isDir = (await fsp.stat(diskPath(this.ws, rel))).isDirectory();
     } catch {
       isDir = null; // gone: report it if it could have been a directory we indexed
     }
@@ -255,12 +272,41 @@ export class FsChangeSource implements ChangeSource {
     sink.path(rel);
     if (!this.perDirectory) return;
     if (isDir === null) {
-      this.unwatchUnder(path.join(this.root, rel));
+      this.unwatchUnder(diskPath(this.ws, rel));
     } else if (d.kind === 'build') {
-      this.watchTree(path.join(this.root, rel), false);
+      this.watchTree(diskPath(this.ws, rel), false);
       await this.watchDirsUnder(`${rel}/${d.child}`);
     } else {
       await this.watchDirsUnder(rel);
+    }
+  }
+
+  /** Absolute path → stored path (null: outside, or in the checkout an overlay replaces). */
+  private toStored(abs: string): string | null {
+    return this.ws.overlay ? storedPath(this.ws, abs) : relTo(this.root, abs);
+  }
+
+  /** An OS event as a stored path or a rescan; null when an overlay does not serve that path. */
+  private event(watchedAbs: string, name: string | Buffer | null): { path: string } | { rescan: string } | null {
+    if (!this.ws.overlay) return normalizeEvent(this.root, watchedAbs, name);
+    const n = normalizeEvent(watchedAbs, watchedAbs, name);
+    if ('rescan' in n) {
+      const r = this.toStored(watchedAbs);
+      return r === null ? null : { rescan: r };
+    }
+    const abs = n.path === '' ? watchedAbs : path.join(watchedAbs, n.path);
+    const p = this.toStored(abs);
+    return p === null ? null : { path: p };
+  }
+
+  /** Subdirectories of `rel` on the main disk (an overlay's replaced checkout), for nested checkouts below them. */
+  private async mainDirs(rel: string): Promise<string[]> {
+    try {
+      // deliberately the main disk, not diskPath(): this lists R's replaced checkout
+      const abs = path.resolve(this.root, rel);
+      return (await fsp.readdir(abs, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+    } catch {
+      return [];
     }
   }
 

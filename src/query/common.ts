@@ -8,7 +8,7 @@ export interface SymRow {
   doc: string | null; parent_id: number | null; rank: number;
 }
 
-const SELECT = `SELECT s.id, s.kind, s.name, s.fqn, s.signature, f.path, s.line_start AS line, s.doc, s.parent_id, s.rank
+const SELECT = `SELECT s.id, s.kind, s.name, s.fqn, s.signature, show_path(f.path) AS path, s.line_start AS line, s.doc, s.parent_id, s.rank
   FROM symbols s JOIN files f ON f.id = s.file_id`;
 
 export function symById(store: Store, id: number): SymRow | undefined {

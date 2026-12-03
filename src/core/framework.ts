@@ -9,6 +9,7 @@ import { normalizePath } from './paths.js';
 import { linkRemoteCalls } from './linker.js';
 import { GRAPHTICA_VERSION } from './version.js';
 import { GRAPHTICA_DIR } from './root.js';
+import { toWorkspace, type Workspace } from './workspace.js';
 import { loadModuleConfig } from '../framework/config.js';
 import { frameworkPlugins } from '../framework/registry.js';
 
@@ -22,7 +23,8 @@ export interface FrameworkRunOptions {
 
 export const RULES_FILE = 'rules.yaml';
 
-export function frameworkFingerprint(root: string, configFiles: WalkedFile[], profile: string | undefined): string {
+export function frameworkFingerprint(target: string | Workspace, configFiles: WalkedFile[], profile: string | undefined): string {
+  const root = toWorkspace(target).root;
   const h = crypto.createHash('sha256');
   for (const f of [...configFiles].sort((a, b) => (a.path < b.path ? -1 : 1))) h.update(`${f.path}|${f.size}|${f.mtimeMs}\n`);
   try {
@@ -99,7 +101,9 @@ function makeEmit(store: Store): Emit {
  * Recompute every concept table from the graph + config (spec §13 allows a full rerun).
  * Joins the caller's transaction when there is one.
  */
-export function runFrameworks(store: Store, root: string, configFiles: string[], opts: FrameworkRunOptions = {}): void {
+export function runFrameworks(store: Store, target: string | Workspace, configFiles: string[], opts: FrameworkRunOptions = {}): void {
+  const ws = toWorkspace(target);
+  const root = ws.root;
   const db = store.db;
   store.tx(() => {
     db.exec(`DELETE FROM tags; DELETE FROM remote_calls; DELETE FROM endpoints; DELETE FROM channels; DELETE FROM entities;
@@ -119,7 +123,7 @@ export function runFrameworks(store: Store, root: string, configFiles: string[],
     const configs = new Map<number, ModuleConfig>();
     const configOf = (id: number): ModuleConfig => {
       let c = configs.get(id);
-      if (!c) configs.set(id, (c = loadModuleConfig(root, filesByModule.get(id) ?? [], { profile: opts.profile })));
+      if (!c) configs.set(id, (c = loadModuleConfig(ws, filesByModule.get(id) ?? [], { profile: opts.profile })));
       return c;
     };
     const importsOf = new Map<number, string[]>();

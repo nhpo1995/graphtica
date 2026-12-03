@@ -34,13 +34,6 @@ F3a meets its target with a thin margin. Next levers, in order:
 - **Windows: plugin MCP command.** `plugin/.mcp.json` runs `npx -y graphtica@<version> mcp`. Claude Code docs do not say whether `npx` needs `cmd /c` on Windows, and it could not be tried before `npm publish`. After publishing, install the plugin on Windows and call `status`; if the server does not start, switch to a `node ${CLAUDE_PLUGIN_ROOT}/…` launcher.
 - **Claude Code and worktrees.** Claude Code answers MCP `roots/list` with the launch dir and `--add-dir` dirs; entering a worktree does not change them. A subagent with `isolation: worktree` therefore has to pass `cwd`, which the skill and the MCP instructions tell it to do. Check in a real session that subagents do.
 - **Codex:** check whether Codex shows the MCP `instructions` to the model.
-- **Minor finding from the P3a final review** (deferred; the other minors were fixed in `fix/p3a-deferred-minors`):
-  - `openStore` deletes the DB on a schema-version mismatch. A plugin pinned to one version and a global CLI of another version would delete each other's index. Decide before P3b / publishing (refuse instead of delete, or one DB per schema).
-
-### P3b — worktree overlay index (next PR)
-
-- Overlay index per worktree (P3 spec §6): created with `VACUUM INTO`, a walker with the worktree mounted, its own refresher and CODEMAP under `.graphtica/worktrees/<key>/`, cleanup, and paths relative to the worktree.
-- Answer from the overlay when `cwd` or MCP roots point into a worktree. Detection already ships in P3a: today such calls get the worktree message.
 
 ### From the P3 overall review (2026-12-01) — later
 
@@ -48,6 +41,17 @@ Source: `docs/superpowers/reviews/2026-12-01-p3-overall-review.md`.
 
 - **Build-system plugin — after MVP, or when a second language lands.** P3a moves file names into plugin-declared `FileRules` (P3 spec §5.10), but `src/core/modules.ts` still parses `pom.xml` / `build.gradle` itself. Move module discovery behind a plugin interface so Node (`package.json`), Python (`pyproject.toml`) or .NET (`*.csproj`) can add modules without touching core.
 - **Nudge hook (optional) — decide after the P4 benchmark.** A Claude Code `PreToolUse` hook on `Grep`/`Read` that reminds the agent to use the Graphtica tools first. It is advisory only: capped per session, never blocks, and does not refresh the map, so it does not reopen the "no hooks" decision (P3 spec §4.2). The idea comes from graphify v8's `hook-guard`. Build it only if the benchmark shows agents skipping the tools.
+
+### Worktrees — later
+
+- **Bare repo with several checkouts under the root:** none is indexed (P3a) and none gets an overlay (P3b needs a main checkout to mount). A session in one of them gets answers without that repo. Source: P3b plan Task 2.
+- **Overlay for a task spanning several repos:** an overlay replaces one repo (its mount). A session that edits worktrees of two repos at once gets each overlay separately, never both combined (P3 spec §2 "Không làm").
+- **Deleted worktree inside the root:** a `cwd` pointing at a removed worktree folder under the root resolves to the main index (the folder is just missing). Only a removed worktree outside any root gets the no-root hint. Source: P3b Task 8 ruling.
+- **Module and service directories in overlay output** (`service_map`, module lines) stay root-relative; only file `path:line` is shown relative to the worktree. Source: P3b Task 6 ruling.
+- **Double run for a new overlay in the CLI:** `graphtica index` in a worktree whose overlay is new indexes it in `workspaceOf`, then again for the command (the second run parses nothing). Source: P3b final review, Minor 2.
+- **Plain `Error` messages in the CLI:** errors other than `NoRootError` / `IndexVersionError` (e.g. "No index yet" from `ensureOverlay`) reach the top-level handler as generic errors. Source: P3b final review, Minor 4.
+- **Checkouts-mode walk below the mount:** to keep repos nested in R's main checkout, the walker also walks R's main disk under the mount looking only for nested checkouts; on a large main checkout this is a second directory traversal per full walk and per rescan below the mount. Measured no regression on the perf probe. Source: P3b final review, Minor 5.
+- **Ignore rules before `.git` (pre-existing, P1):** `decideDir` applies ignore rules to a folder before checking whether it is a nested checkout, so an ignored folder that is a repo is skipped as a whole. Source: P3b final review.
 
 ### Not covered by the reviewer (spec items left open) — later
 

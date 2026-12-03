@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { findRoot, requireRoot, initRoot, dbPath, NoRootError } from '../src/core/root.js';
+import { findRoot, resolveWorkspace, initRoot, dbPath, NoRootError } from '../src/core/root.js';
 import { tmpDir } from './helpers.js';
 
 describe('root discovery', () => {
@@ -20,10 +20,10 @@ describe('root discovery', () => {
     expect(findRoot(t)).toBeNull();
   });
 
-  it('requireRoot error mentions graphtica init', () => {
+  it('resolveWorkspace error mentions graphtica init', () => {
     const t = tmpDir();
-    expect(() => requireRoot(t)).toThrow(NoRootError);
-    expect(() => requireRoot(t)).toThrow(/graphtica init/);
+    expect(() => resolveWorkspace(t)).toThrow(NoRootError);
+    expect(() => resolveWorkspace(t)).toThrow(/graphtica init/);
   });
 
   it('initRoot creates .graphtica once', () => {

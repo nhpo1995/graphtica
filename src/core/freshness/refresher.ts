@@ -3,7 +3,8 @@ import { WorkspaceSnapshot } from '../snapshot.js';
 import { indexWorkspace } from '../indexer.js';
 import { diffAgainstIndex, type PendingChange } from '../pending.js';
 import { openStore } from '../store/store.js';
-import { dbPath } from '../root.js';
+import { indexDbPath, toWorkspace, type Workspace } from '../workspace.js';
+import { ensureOverlay, overlayIndexed } from '../overlay.js';
 import { lockPath } from '../git.js';
 import { fileRules } from '../file-rules.js';
 import type { RepoInfo } from '../walker.js';
@@ -58,7 +59,10 @@ export class Refresher {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly sink: ChangeSink;
 
-  constructor(private readonly root: string, private readonly opts: RefresherOptions) {
+  private readonly ws: Workspace;
+
+  constructor(target: string | Workspace, private readonly opts: RefresherOptions) {
+    this.ws = toWorkspace(target);
     this.quietMs = opts.quietMs ?? (process.platform === 'darwin' ? 100 : 20);
     this.maxSettleMs = opts.maxSettleMs ?? 200;
     this.maxWaitMs = opts.maxWaitMs ?? 10_000;
@@ -86,18 +90,21 @@ export class Refresher {
     this.booting = true;
     try {
       if (!this.sourceStarted) {
-        await this.opts.source.start(this.root, [], this.sink);
+        await this.opts.source.start(this.ws, [], this.sink);
         this.sourceStarted = true;
       }
-      this.snapshot = await WorkspaceSnapshot.create(this.root, fileRules());
+      // an overlay starts as a copy of the main index (P3 spec §6.3 step 4)
+      ensureOverlay(this.ws);
+      this.snapshot = await WorkspaceSnapshot.create(this.ws, fileRules());
       this.opts.source.updateRepos(this.snapshot.result().repos);
-      if (this.opts.mode === 'manual') {
+      // an overlay never indexed is indexed once even in manual mode: until then it describes the main checkout
+      if (this.opts.mode === 'manual' && overlayIndexed(this.ws)) {
         // changes made while the server was down: the first call diffs the whole workspace (spec §5.1 step 1)
         this.rescans.add('');
         return;
       }
       try {
-        await indexWorkspace(this.root, { walked: this.snapshot.result(), profile: this.opts.profile, deadline: this.now() + this.maxWaitMs });
+        await indexWorkspace(this.ws, { walked: this.snapshot.result(), profile: this.opts.profile, deadline: this.now() + this.maxWaitMs });
       } catch (e) {
         // keep the catch-up for the next tool call instead of losing it (A1)
         this.rescans.add('');
@@ -196,7 +203,7 @@ export class Refresher {
     if (!(await this.waitForGitLocks([...paths, ...rescans], deadline))) return putBack();
     try {
       await this.applyToSnapshot(paths, rescans);
-      await indexWorkspace(this.root, { walked: snap.result(), derived: 'lazy', profile: this.opts.profile, deadline });
+      await indexWorkspace(this.ws, { walked: snap.result(), derived: 'lazy', profile: this.opts.profile, deadline });
       return [];
     } catch (e) {
       if ((e as Error).name !== 'IndexBusyError') process.stderr.write(`graphtica: refresh failed: ${(e as Error).message}\n`);
@@ -212,9 +219,9 @@ export class Refresher {
     // re-stat what was already pending too: a pending file may have been indexed (CLI) or edited again since
     const candidates = rescans.length > 0 ? undefined : [...this.manualPending.map((c) => c.path), ...taken];
     await this.applyToSnapshot(new Set(candidates ?? taken), new Set(rescans));
-    const store = openStore(dbPath(this.root));
+    const store = openStore(indexDbPath(this.ws));
     try {
-      this.manualPending = diffAgainstIndex(this.root, store, this.snapshot!.result(), candidates);
+      this.manualPending = diffAgainstIndex(this.ws, store, this.snapshot!.result(), candidates);
     } finally {
       store.close();
     }

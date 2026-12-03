@@ -3,8 +3,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { dbPath, NoRootError, resolveRoot, WorktreeError } from '../core/root.js';
-import { openStore, type Store } from '../core/store/store.js';
+import { dbPath, NoRootError, resolveWorkspace } from '../core/root.js';
+import { indexDbPath, pathView, type Workspace } from '../core/workspace.js';
+import { ensureOverlay, pruneOverlays } from '../core/overlay.js';
+import { IndexVersionError, openStore, type Store } from '../core/store/store.js';
 import { GRAPHTICA_VERSION } from '../core/version.js';
 import { Refresher } from '../core/freshness/refresher.js';
 import { NoWatchSource, type ChangeSource } from '../core/freshness/source.js';
@@ -32,6 +34,8 @@ export interface McpOptions {
   watch?: boolean;
   /** tests: the change source for each root */
   source?: () => ChangeSource;
+  /** tests: clock for the idle stop of refreshers */
+  now?: () => number;
 }
 
 /** Read-only check that a full index run committed (meta indexed_at), without writing or waiting on a writer. */
@@ -40,6 +44,8 @@ function hasCompletedIndex(root: string): boolean {
   try {
     const db = new DatabaseSync(dbPath(root), { readOnly: true });
     try {
+      // the CLI and the MCP server may be writing: wait like Store does instead of failing
+      db.exec('PRAGMA busy_timeout = 5000');
       const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get() !== undefined;
       return hasMeta && db.prepare("SELECT 1 FROM meta WHERE key = 'indexed_at'").get() !== undefined;
     } finally {
@@ -52,54 +58,103 @@ function hasCompletedIndex(root: string): boolean {
 
 const KINDS = ['class', 'interface', 'enum', 'record', 'annotation', 'method', 'constructor', 'field'] as const;
 
+/** An index (main or overlay) not used by any tool call for this long has its refresher stopped (P3 spec §6.7). */
+export const IDLE_MS = 600_000;
+
 export function createMcpServer(startDir: string, opts: McpOptions = {}): McpServer {
   const server = new McpServer({ name: 'graphtica', version: GRAPHTICA_VERSION }, { instructions: serverInstructions() });
-  const refreshers = new Map<string, Refresher>();
+  const refreshers = new Map<string, { r: Refresher; lastUsed: number }>();
+  const now = opts.now ?? Date.now;
+  const keyOf = (ws: Workspace): string => ws.overlay?.dir ?? ws.root;
 
-  /** One refresher per root, created on first use (or right after the handshake for the start root). */
-  const refresherFor = (root: string): Refresher => {
-    let r = refreshers.get(root);
-    if (!r) {
-      const source = opts.source?.() ?? (opts.watch === false ? new NoWatchSource() : new FsChangeSource());
-      r = new Refresher(root, { mode: opts.freshness ?? readFreshnessConfig(root) ?? 'auto', profile: opts.profile, source });
-      r.start();
-      refreshers.set(root, r);
+  /**
+   * One refresher per index (main root or overlay), created on first use. Indexes idle for IDLE_MS lose theirs;
+   * the next use starts a new one, whose startup rescans (spec §6.7).
+   */
+  const refresherFor = (ws: Workspace): Refresher => {
+    const t = now();
+    const key = keyOf(ws);
+    for (const [k, e] of refreshers) {
+      if (k !== key && t - e.lastUsed > IDLE_MS) {
+        e.r.stop();
+        refreshers.delete(k);
+      }
     }
-    return r;
+    let e = refreshers.get(key);
+    if (!e) {
+      const source = opts.source?.() ?? (opts.watch === false ? new NoWatchSource() : new FsChangeSource());
+      const r = new Refresher(ws, { mode: opts.freshness ?? readFreshnessConfig(ws.root) ?? 'auto', profile: opts.profile, source });
+      r.start();
+      e = { r, lastUsed: t };
+      refreshers.set(key, e);
+    }
+    e.lastUsed = t;
+    return e.r;
   };
 
-  /** Root for this call, or the hint text (no index / worktree / no index.db yet). */
-  const rootOrHint = (dir: string): { root: string } | { hint: string } => {
-    let root: string;
+  /** Workspace for this call (main index or a worktree overlay), or the hint text (no index yet). */
+  const workspaceOrHint = (dir: string): { ws: Workspace } | { hint: string } => {
+    let ws: Workspace;
     try {
-      root = resolveRoot(dir);
+      ws = resolveWorkspace(dir);
     } catch (e) {
-      if (e instanceof NoRootError || e instanceof WorktreeError) return { hint: e.message };
+      if (e instanceof NoRootError) return { hint: e.message };
       throw e;
     }
     // index.db exists as soon as a first `graphtica index` starts; it is usable only once that run committed
-    if (!hasCompletedIndex(root)) return { hint: `No index yet. Run \`graphtica index\` in ${root}.` };
-    return { root };
+    if (!hasCompletedIndex(ws.root)) return { hint: `No index yet. Run \`graphtica index\` in ${ws.root}.` };
+    try {
+      // an overlay starts as a copy of the main index; its refresher indexes the worktree before the first answer
+      ensureOverlay(ws);
+    } catch (e) {
+      return { hint: (e as Error).message };
+    }
+    return { ws };
   };
 
   const reply = (msg: string) => ({ content: [{ type: 'text' as const, text: msg }] });
 
   const session = new SessionTracker(startDir, server.server);
 
+  /** `roots:` lines for status when the client reports several roots: which index each one maps to. */
+  const rootsLines = (): string[] => {
+    const roots = session.allRoots();
+    if (roots.length < 2) return [];
+    return ['roots:', ...roots.map((r) => {
+      try {
+        const ws = resolveWorkspace(r);
+        return `  ${r} → ${ws.overlay ? `overlay ${ws.overlay.key}` : 'main'}`;
+      } catch {
+        return `  ${r} → no index`;
+      }
+    })];
+  };
+
   /**
    * Run a query against the index of the agent's folder (cwd argument → MCP roots → start dir).
-   * A linked worktree gets the worktree message, never the main checkout's map (spec §5.4, A1).
+   * A linked worktree gets its overlay index, never the main checkout's map (spec §6, A1).
    */
-  const withStore = async (cwd: string | undefined, fn: (root: string, store: Store, folder: SessionFolder) => string, full = false) => {
+  const withStore = async (cwd: string | undefined, fn: (ws: Workspace, store: Store, folder: SessionFolder) => string, full = false) => {
     const folder = await session.folder(cwd);
-    const target = rootOrHint(folder.dir);
+    const target = workspaceOrHint(folder.dir);
     if ('hint' in target) return reply(target.hint);
-    const r = refresherFor(target.root);
+    const ws = target.ws;
+    let store: Store;
+    try {
+      // fails fast on an index of a newer Graphtica, before the refresher tries to update it
+      store = openStore(indexDbPath(ws));
+    } catch (e) {
+      if (e instanceof IndexVersionError) return reply(e.message);
+      throw e;
+    }
+    store.close();
+    const r = refresherFor(ws);
     // a failed refresh never blocks the answer: the refresher returns a warning line instead (A1)
     const lines = full ? await r.fullCheck() : await r.beforeTool();
-    const store = openStore(dbPath(target.root));
+    store = openStore(indexDbPath(ws));
+    store.view = pathView(ws);
     try {
-      return reply([...lines, fn(target.root, store, folder)].join('\n'));
+      return reply([...lines, fn(ws, store, folder)].join('\n'));
     } finally {
       store.close();
     }
@@ -108,11 +163,14 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
   // start watching and the startup index once the client is connected (spec §5.1 step 1: never delays the handshake)
   server.server.oninitialized = () => {
     session.attach();
-    const target = rootOrHint(startDir);
-    if ('root' in target) refresherFor(target.root);
+    const target = workspaceOrHint(startDir);
+    if (!('ws' in target)) return;
+    // a run at the main root drops overlays of removed worktrees (P3 spec §6.8)
+    if (!target.ws.overlay) pruneOverlays(target.ws.root);
+    refresherFor(target.ws);
   };
   server.server.onclose = () => {
-    for (const r of refreshers.values()) r.stop();
+    for (const e of refreshers.values()) e.r.stop();
   };
 
   const limit = z.number().int().positive().max(500).optional().describe('max result lines (default 30)');
@@ -142,7 +200,7 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
   server.registerTool('search', {
     description: 'Search text in indexed source files; scope=code (default) ignores comments and commented-out code, scope=comment searches only comments/javadoc.',
     inputSchema: { query: z.string(), regex: z.boolean().optional(), scope: z.enum(['code', 'comment', 'all']).optional(), glob: z.string().optional(), limit, offset, cwd },
-  }, (a) => withStore(a.cwd, (r, s) => search(r, s, a)));
+  }, (a) => withStore(a.cwd, (ws, s) => search(ws, s, a)));
 
   server.registerTool('endpoint', {
     description: 'Find an HTTP endpoint (e.g. `POST /orders`, `/orders`, or handler name) and show its handler and call chain down to repositories, remote calls (across services) and Kafka topics.',
@@ -167,10 +225,10 @@ export function createMcpServer(startDir: string, opts: McpOptions = {}): McpSer
   server.registerTool('status', {
     description: 'Index health: file/symbol counts, share of resolved references, and whether CODEMAP.md is fresh or stale. Call once at session start.',
     inputSchema: { cwd },
-  }, (a) => withStore(a.cwd, (root, s, folder) => {
-    const r = refresherFor(root);
-    refreshDerived(root, s);
-    return [sessionLine(folder), status(root, s, { header: r.header(), pendingByRepo: r.pendingByRepo(), repos: r.repos() })].join('\n');
+  }, (a) => withStore(a.cwd, (ws, s, folder) => {
+    const r = refresherFor(ws);
+    refreshDerived(ws, s);
+    return status(ws, s, { session: [sessionLine(folder), ...rootsLines()], header: r.header(), pendingByRepo: r.pendingByRepo(), repos: r.repos() });
   }, true));
 
   return server;

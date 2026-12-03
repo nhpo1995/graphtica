@@ -56,7 +56,9 @@ Choose with `graphtica mcp --freshness manual`, or `{"freshness": "manual"}` in 
 
 ## Git worktrees
 
-The index describes the main checkout of each repo; linked worktrees (including Claude Code's `.claude/worktrees/*`) are never indexed. A session or subagent working inside a worktree gets a clear message instead of answers about another checkout — pass `cwd` to the tools when a subagent works in a worktree. Worktree support with its own map is coming in the next release (P3b).
+The main index describes the main checkout of each repo; linked worktrees (including Claude Code's `.claude/worktrees/*`) are never part of it. A session, CLI command or subagent working inside a worktree gets an **overlay index**: the main map with that repo's files replaced by the worktree's, kept in `.graphtica/worktrees/<key>/` under the main root (nothing is written in the worktree). Paths in answers are relative to the worktree, and `status` names the overlay and its CODEMAP. Overlays of removed worktrees are deleted on the next run at the main root.
+
+The MCP server picks the index per tool call from the `cwd` argument, else the client's MCP roots, else its start folder. Claude Code does not change its MCP roots when a session or a subagent enters a worktree, so pass `cwd` to the tools there (the bundled skill tells agents to).
 
 ## Design
 
