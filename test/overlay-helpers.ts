@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { byCodeUnit } from '../src/core/format.js';
 import { tmpDir, writeTree } from './helpers.js';
 
 /** Shared by the P3b overlay tests: a parent folder with two service repos and a worktree of order-service. */
@@ -198,7 +199,7 @@ export function listTree(dir: string): string[] {
   return (fs.readdirSync(dir, { recursive: true, withFileTypes: true }) as fs.Dirent[])
     .filter((e) => e.isFile())
     .map((e) => path.relative(dir, path.join(e.parentPath, e.name)).replace(/\\/g, '/'))
-    .sort();
+    .sort(byCodeUnit);
 }
 
 export const ORDER_PKG = O;

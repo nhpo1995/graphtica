@@ -9,6 +9,7 @@ import { resolveWorkspace } from '../src/core/root.js';
 import { ensureOverlay, listOverlays, pruneOverlays } from '../src/core/overlay.js';
 import { javaPlugin } from '../src/lang/java/index.js';
 import { FakeSource } from './freshness-helpers.js';
+import { byCodeUnit } from '../src/core/format.js';
 import { writeTree } from './helpers.js';
 import { overlayFixture } from './overlay-helpers.js';
 
@@ -38,7 +39,7 @@ describe('overlay lifecycle', () => {
     const b = resolveWorkspace(wt2);
     ensureOverlay(a);
     ensureOverlay(b);
-    expect(listOverlays(root).map((o) => o.key).sort()).toEqual([a.overlay!.key, b.overlay!.key].sort());
+    expect(listOverlays(root).map((o) => o.key).sort(byCodeUnit)).toEqual([a.overlay!.key, b.overlay!.key].sort(byCodeUnit));
     fs.rmSync(wt, { recursive: true });
     expect(pruneOverlays(root)).toEqual([a.overlay!.key]);
     expect(fs.existsSync(a.overlay!.dir)).toBe(false);
